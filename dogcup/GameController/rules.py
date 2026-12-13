@@ -2,10 +2,14 @@
 
 import math
 from dataclasses import asdict, dataclass
+from numbers import Integral, Real
 
 from dogcup.robot.state import WorldPose
 
 from .field import FieldSpec
+
+# A float32 training parameter such as 2.8 m can fall just below a whole row.
+LAYOUT_EPS = 1e-6
 
 
 @dataclass(frozen=True)
@@ -18,16 +22,25 @@ class Rules:
     seconds: int = 180
 
     def __post_init__(self):
-        for side in (self.blue, self.red):
-            if type(side) is not int or not 0 <= side <= 11:
+        for name in ("blue", "red"):
+            side = getattr(self, name)
+            if isinstance(side, bool) or not isinstance(side, Integral) or not 0 <= side <= 11:
                 raise ValueError("每队可选 0 到 11 个席位")
+            object.__setattr__(self, name, int(side))
         if not self.blue + self.red:
             raise ValueError("至少需要一个席位")
-        for value, low in ((self.length, 3), (self.width, 2)):
-            if type(value) not in (int, float) or not low <= value <= 150:
+        for name, low in (("length", 3), ("width", 2)):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Real) or not low <= value <= 150:
                 raise ValueError("球场长 3 到 150 米，宽 2 到 150 米")
-        if type(self.seconds) is not int or not 1 <= self.seconds <= 86400:
+            object.__setattr__(self, name, float(value))
+        if (
+            isinstance(self.seconds, bool)
+            or not isinstance(self.seconds, Integral)
+            or not 1 <= self.seconds <= 86400
+        ):
             raise ValueError("时长应为 1 到 86400 秒的整数")
+        object.__setattr__(self, "seconds", int(self.seconds))
         if self.mode not in ("full", "partial", "camera"):
             raise ValueError("未知观测模式")
         if max(self.red, self.blue) > self.rows * self.columns:
@@ -35,11 +48,11 @@ class Rules:
 
     @property
     def rows(self):
-        return 1 + math.floor((self.width - 1) / 0.9 + 1e-9)
+        return 1 + math.floor((self.width - 1) / 0.9 + LAYOUT_EPS)
 
     @property
     def columns(self):
-        return 1 + math.floor((self.length / 2 - 1.25) / 1.1 + 1e-9)
+        return 1 + math.floor((self.length / 2 - 1.25) / 1.1 + LAYOUT_EPS)
 
     @property
     def field(self):

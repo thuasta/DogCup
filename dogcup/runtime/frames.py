@@ -11,6 +11,10 @@ from dogcup.robot.go2 import CAMERA
 from dogcup.simulation.camera import camera_id, jpeg, rgb
 
 
+class CameraError(RuntimeError):
+    """The selected renderer failed after the room started accepting players."""
+
+
 @dataclass(frozen=True)
 class Frame:
     tick: int

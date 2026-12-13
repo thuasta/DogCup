@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dogcup-research"
-version = "0.1.0"
+version = "0.1.1"
 description = "Independent evaluation and optional learning environments for DogCup"
 requires-python = ">=3.11"
-dependencies = ["dogcup>=0.2.0"]
+dependencies = ["dogcup>=0.2.1"]
 
 [project.optional-dependencies]
 train = ["gymnasium>=1.0"]

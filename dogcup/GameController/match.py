@@ -3,9 +3,9 @@
 import math
 from functools import lru_cache
 
+from dogcup.protocol import ZERO, MatchStatus
 from dogcup.robot.go2 import ASSETS, DT, velocity
 from dogcup.robot.locomotion import Walk
-from dogcup.sdk.protocol import ZERO
 from dogcup.simulation.scene import Go2Scene
 from dogcup.simulation.touch import TouchTracker
 
@@ -36,8 +36,6 @@ class Match:
         self.state = MatchState(rules.seconds)
         self.referee = AutoReferee(rules.field, team_of=lambda k: int(k.startswith("red")), margin_m=0)
         self.tracker = TouchTracker(self.scene)
-        self.ball_id = self.scene.model.geom("ball_geom").id
-        self.floor_id = self.scene.model.geom("floor").id
         self.gaits = {k: Walk(gait) for k in self.plants}
         self.ready = _ready(gait)
         self.reset()
@@ -58,7 +56,6 @@ class Match:
             gait.last[:] = last
         self.tracker.reset()
         self.referee.reset()
-        self.contact = set()
         self.fallen = dict.fromkeys(self.plants, 0)
         self.last_velocity = dict.fromkeys(self.plants, ZERO)
         self._joint_control = set()
@@ -79,16 +76,8 @@ class Match:
         self.respawn()
 
     def _contact(self):
-        pairs = self.scene.data.contact.geom
-        if not ((pairs == self.ball_id).any(axis=1) & (pairs != self.floor_id).all(axis=1)).any():
-            self.contact.clear()
-            return
-        touching = set(self.tracker.touching())
-        for seat in sorted(touching - self.contact):
+        for seat in self.tracker.update():
             self.touches[seat] += 1
-        if touching:
-            self.tracker.update()
-        self.contact = touching
 
     def step(self, commands=None, *, joint_targets=None):
         """One control frame. Each seat uses either velocity or a joint target."""
@@ -133,7 +122,6 @@ class Match:
             self.respawn()
         else:
             self.scene.place_ball(call.restart_position)
-            self.contact.clear()
             self.tracker.reset()
             self.referee.reset()
         self.last_velocity = dict.fromkeys(self.plants, ZERO)
@@ -159,7 +147,7 @@ class Match:
                 recovered.append(k)
         return recovered
 
-    def status(self):
+    def status(self) -> MatchStatus:
         last = self.events[-1] if self.events else None
         return {
             "phase": self.phase,

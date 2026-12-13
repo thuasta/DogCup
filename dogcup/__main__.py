@@ -3,6 +3,7 @@ import asyncio
 from pathlib import Path
 
 from .GameController import Rules
+from .runtime.frames import CameraError
 from .runtime.room import Room
 from .runtime.server import run
 
@@ -56,6 +57,8 @@ def main():
         )
     except KeyboardInterrupt:
         pass
+    except CameraError as error:
+        parser.exit(1, f"DogCup: {error}\n")
     except (ValueError, OSError) as error:
         parser.error(str(error))
 

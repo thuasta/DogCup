@@ -3,20 +3,31 @@
 import secrets
 import time
 
-import mujoco as mj
 import numpy as np
 
 from dogcup.GameController import Match, Rules, observe
+from dogcup.protocol import (
+    COMMAND_TTL_S,
+    JOINT_TTL_S,
+    PROTOCOL_VERSION,
+    Observation,
+    RoomPacket,
+    StaleGaitFrame,
+)
 from dogcup.robot import JointTarget
 from dogcup.robot.go2 import DT, JOINTS, velocity
 from dogcup.sdk.example import Striker
-from dogcup.sdk.protocol import COMMAND_TTL_S, JOINT_TTL_S, StaleGaitFrame
+from dogcup.simulation.scene import kickoff_pose
 
-from .frames import Cameras
-from .seats import Seats
+from .frames import CameraError, Cameras
+from .seats import Peer, Seats
+
+BOT_PERIOD = 5
 
 
 class Room:
+    bots: dict[str, Striker]
+
     def __init__(self, rules=None, *, fill=True, gait=None, allow_client_gaits=False):
         self.key = secrets.token_urlsafe(18)
         self.allow_client_gaits = allow_client_gaits
@@ -26,7 +37,7 @@ class Room:
         self.revision = 0
         self.load(Match(rules, **self.gait), fill)
 
-    def load(self, match, fill):
+    def load(self, match: Match, fill: bool):
         for peer in self.seats.owners.values():
             if peer:
                 self.release(peer)
@@ -36,15 +47,19 @@ class Room:
             self.joint_limits = np.array([match.scene.model.joint(k).range for k in JOINTS]).T
         self.seats = Seats(match.plants)
         self.fill = fill
-        self.bots = dict.fromkeys(match.plants) if fill else {}
-        self.invalidate()
+        # Stagger partial-view raycasts, keeping matching jerseys in sync on both teams.
+        self.bot_phase = {
+            k: (int(k.split("_")[1]) - 1) % BOT_PERIOD if match.rules.mode == "partial" else 0
+            for k in match.plants
+        }
+        self.invalidate(bot_seats=match.plants if fill else ())
 
-    def invalidate(self):
+    def invalidate(self, *, bot_seats=None):
         self.revision += 1
         for peer in self.seats.owners.values():
             if peer:
                 peer.stop(0)
-        self.bots = {k: Striker() for k in self.bots}
+        self.bots = {k: Striker() for k in (self.bots if bot_seats is None else bot_seats)}
         self.bot_actions = {}
         self.cameras.clear()
 
@@ -71,7 +86,7 @@ class Room:
 
     def tick(self):
         if self.cameras.error:
-            raise ValueError(f"前视相机渲染失败：{self.cameras.error}") from self.cameras.error
+            raise CameraError(f"前视相机渲染失败：{self.cameras.error}") from self.cameras.error
         m = self.match
         actions, joints = self.seats.commands(m.ticks)
         if m.phase != "play":
@@ -87,7 +102,7 @@ class Room:
                         self.bot_actions[k] = frame.tick, bot(view)
                     actions[k] = self.bot_actions[k][1]
             else:
-                if m.ticks % 5 == 0 or k not in self.bot_actions:
+                if k not in self.bot_actions or m.ticks % BOT_PERIOD == self.bot_phase[k]:
                     self.bot_actions[k] = bot(observe(m, k))
                 actions[k] = self.bot_actions[k]
         call = m.step(actions, joint_targets=joints)
@@ -105,40 +120,42 @@ class Room:
                 self.bot_actions.pop(seat, None)
                 self.cameras.clear(seat)
 
-    def packet(self, peer, *, want_image=False):
+    def packet(self, peer: Peer, *, want_image=False) -> RoomPacket:
         m = self.match
+        view: Observation
         if peer.seat or m.rules.mode == "full":
             view = observe(m, peer.seat, image=False)
-            if peer.seat:
-                view["camera"] = self.cameras.lens.copy()
-            if self.allow_client_gaits and peer.kind == "sdk":
-                state = m.plants[peer.seat].read_proprio()
-                view["client_gait"] = {
-                    "period_s": DT,
-                    "base_ang_vel": state.base_ang_vel.tolist(),
-                    "projected_gravity": state.projected_gravity.tolist(),
-                }
-            if peer.seat and (m.rules.mode == "camera" or want_image):
-                frame = self.cameras.request(m, peer.seat)
-                if frame:
-                    view.update(
-                        jpeg=frame.jpeg,
-                        image_tick=frame.tick,
-                        image_age_s=(m.ticks - frame.tick) * DT,
-                        image_render_s=frame.render_s,
-                    )
         else:
-            view = dict(**m.status(), seat=None, mode=m.rules.mode)
-        return dict(
+            view = {**m.status(), "seat": None, "mode": m.rules.mode}
+        packet: RoomPacket = {
             **view,
-            tick=m.ticks,
-            rules=m.rules.public(),
-            roster=self.roster(),
-            fill=self.fill,
-            revision=self.revision,
-            lease=peer.lease,
-            host=peer.host,
-        )
+            "protocol_version": PROTOCOL_VERSION,
+            "tick": m.ticks,
+            "rules": m.rules.public(),
+            "roster": self.roster(),
+            "fill": self.fill,
+            "revision": self.revision,
+            "lease": peer.lease,
+            "host": peer.host,
+        }
+        if not peer.seat:
+            return packet
+        packet["camera"] = self.cameras.lens.copy()
+        if self.allow_client_gaits and peer.kind == "sdk":
+            state = m.plants[peer.seat].read_proprio()
+            packet["client_gait"] = {
+                "period_s": DT,
+                "base_ang_vel": state.base_ang_vel.tolist(),
+                "projected_gravity": state.projected_gravity.tolist(),
+            }
+        if m.rules.mode == "camera" or want_image:
+            frame = self.cameras.request(m, peer.seat)
+            if frame:
+                packet["jpeg"] = frame.jpeg
+                packet["image_tick"] = frame.tick
+                packet["image_age_s"] = (m.ticks - frame.tick) * DT
+                packet["image_render_s"] = frame.render_s
+        return packet
 
     def handle(self, peer, req):
         if not isinstance(req, dict):
@@ -180,7 +197,7 @@ class Room:
                 q = req.get("q_des")
                 if not isinstance(q, list) or not all(type(x) in (int, float) for x in q):
                     raise ValueError("关节目标必须是数字数组")
-                target = JointTarget(q)
+                target = JointTarget(np.asarray(q, dtype=np.float64))
                 limited = np.clip(target.q_des, *self.joint_limits)
                 peer.command = JointTarget(limited)
                 peer.joint_tick = tick
@@ -197,18 +214,13 @@ class Room:
         elif op == "preview":
             rules = Rules(**req["rules"])
             pose, _ = self.match.ready
-            robots = {}
-            for k, spawn in rules.spawns().items():
-                q = pose.copy()
-                q[:2] = spawn.x, spawn.y
-                if spawn.yaw:
-                    mj.mju_mulQuat(q[3:7], [0, 0, 0, 1], pose[3:7])
-                robots[k] = {"q": q.tolist()}
             return {
                 "preview": True,
-                "robots": robots,
+                "robots": {
+                    k: {"q": kickoff_pose(spawn, pose).tolist()} for k, spawn in rules.spawns().items()
+                },
                 "rules": rules.public(),
-                "ball": {"q": [0, 0, 0.11, 1, 0, 0, 0]},
+                "ball": {"q": [0, 0, rules.field.ball_radius, 1, 0, 0, 0]},
             }
         elif op == "new":
             rules = Rules(**req["rules"])

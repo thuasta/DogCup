@@ -10,6 +10,15 @@ from dogcup.robot.go2 import ASSETS, AXES, CAMERA, DT, KD, KP, MOUNT, SUBSTEPS
 from .plant import MujocoPlant
 
 
+def kickoff_pose(spawn, ready_pose):
+    """Rotate the balanced stance into a formation, for both preview and play."""
+    q = ready_pose.copy()
+    q[:2] = spawn.x, spawn.y
+    half = spawn.yaw * 0.5
+    mj.mju_mulQuat(q[3:7], [math.cos(half), 0, 0, math.sin(half)], ready_pose[3:7])
+    return q
+
+
 class Go2Scene:
     def __init__(self, rules):
         self.field = rules.field
@@ -58,12 +67,11 @@ class Go2Scene:
     def reset(self, *, ready_pose=None):
         mj.mj_resetData(self.model, self.data)
         for seat, plant in self.plants.items():
-            plant.reset(self.spawns[seat], forward=False)
-            if ready_pose is not None:
+            if ready_pose is None:
+                plant.reset(self.spawns[seat], forward=False)
+            else:
                 a = plant.binding.root_qpos_address
-                q = self.data.qpos[a : a + 19]
-                q[2], q[7:] = ready_pose[2], ready_pose[7:]
-                mj.mju_mulQuat(q[3:7], q[3:7].copy(), ready_pose[3:7])
+                self.data.qpos[a : a + 19] = kickoff_pose(self.spawns[seat], ready_pose)
         self.place_ball((0, 0, self.field.ball_radius))
 
     def place_ball(self, position, *, velocity=None):
@@ -134,7 +142,6 @@ class Go2Scene:
             else:
                 spec.delete(sensor)
         base = spec.body("base_link")
-        base.add_site(name="lens", pos=MOUNT, xyaxes=AXES)
         base.add_camera(name="front", pos=MOUNT, xyaxes=AXES, fovy=CAMERA["fovy_deg"])
         if keep_environment:
             h = self.field.goal_height

@@ -70,3 +70,30 @@ def test_no_free_progress_or_ignored_errors():
     with pytest.raises(ValueError):
         trial.player.move(9)
     assert trial.result()["failure"] == "command_failed"
+
+
+def test_trial_bounds_invalid_advance_and_timeout():
+    with pytest.raises(ValueError, match="inside the pitch"):
+        PushBallTrial(ball_xy=(20.0, 0.0))
+
+    trial = PushBallTrial(seconds=1)
+    for bad in (-0.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            trial.advance(bad)
+
+    trial.advance(1.0)
+    with pytest.raises(RuntimeError, match="Trial ended"):
+        trial.advance(trial.period)
+    with pytest.raises(ValueError, match="Trial ended"):
+        trial.player.move(0.2)
+
+
+def test_trial_goal_does_not_replace_push_or_stop_requirements():
+    trial = PushBallTrial()
+    trial._match.scene.place_ball((4.65, 0, 0.11))
+    trial.advance(trial.period)
+    assert trial.player.observe()["score"] == (1, 0)
+    assert trial.result()["failure"] == "stop_unconfirmed"
+    trial.player.stop()
+    trial.advance(0.2)
+    assert trial.result()["failure"] == "goal_missed"

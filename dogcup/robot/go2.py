@@ -6,10 +6,10 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from dogcup.sdk.protocol import focal_length
+from dogcup.protocol import Camera, focal_length
 
 ASSETS = Path(__file__).parent / "assets"
-DEPLOY = yaml.safe_load((ASSETS / "deploy.yaml").read_text())
+DEPLOY = yaml.safe_load((ASSETS / "deploy.yaml").read_text(encoding="utf-8"))
 DT = DEPLOY["step_dt"]
 SUBSTEPS = 10
 DEFAULT = np.array(DEPLOY["default_joint_pos"], dtype=np.float32)
@@ -21,7 +21,7 @@ SCALE = np.array(DEPLOY["actions"]["JointPositionAction"]["scale"], dtype=np.flo
 JOINTS = tuple(
     f"{leg}_{part}_joint" for leg in ("FL", "FR", "RL", "RR") for part in ("hip", "thigh", "calf")
 )
-CAMERA = {
+CAMERA: Camera = {
     "x_m": 0.33,
     "z_m": 0.04,
     "pitch_deg": 24.0,

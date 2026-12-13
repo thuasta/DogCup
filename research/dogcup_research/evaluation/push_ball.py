@@ -3,14 +3,14 @@
 import math
 
 from dogcup.GameController import Match, Rules, observe, proprio
+from dogcup.protocol import COMMAND_TTL_S, ZERO, PlayerPacket
 from dogcup.robot.go2 import DT, velocity
 from dogcup.sdk import Player
-from dogcup.sdk.protocol import COMMAND_TTL_S, ZERO
 
 SEAT = "blue_1"
 
 
-class _TrialPlayer(Player):
+class _TrialPlayer(Player[PlayerPacket]):
     seat = SEAT
 
     def __init__(self, exchange):
@@ -45,14 +45,14 @@ class PushBallTrial:
         self._quiet = 0
         self._stop_requested = False
         self._errors = 0
-        self.player: Player = _TrialPlayer(self._exchange)
+        self.player: Player[PlayerPacket] = _TrialPlayer(self._exchange)
         m.play()
 
     @property
     def elapsed(self):
         return self._match.ticks * DT
 
-    def _exchange(self, op, *, v=None, image=False):
+    def _exchange(self, op, *, v=None, image=False) -> PlayerPacket:
         m = self._match
         if op in ("move", "stop"):
             self._command = ZERO
@@ -71,10 +71,14 @@ class PushBallTrial:
                 self._quiet = 0
         elif op != "observe":
             raise ValueError("Unknown player request")
-        view = observe(m, SEAT, image=image or op == "observe")
-        view.update(tick=m.ticks, rules=m.rules.public())
+        view: PlayerPacket = {
+            **observe(m, SEAT, image=image or op == "observe"),
+            "tick": m.ticks,
+            "rules": m.rules.public(),
+        }
         if "jpeg" in view:
-            view.update(image_tick=m.ticks, image_age_s=0.0)
+            view["image_tick"] = m.ticks
+            view["image_age_s"] = 0.0
         return view
 
     def advance(self, seconds):

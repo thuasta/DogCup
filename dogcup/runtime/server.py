@@ -16,8 +16,8 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
+from dogcup.protocol import StaleGaitFrame
 from dogcup.robot.go2 import CAMERA, DT
-from dogcup.sdk.protocol import StaleGaitFrame
 
 from .seats import Peer
 

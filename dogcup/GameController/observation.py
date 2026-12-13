@@ -3,11 +3,14 @@
 import base64
 import math
 
+from dogcup.protocol import Body, Observation, Proprio
 from dogcup.robot.go2 import CAMERA
 from dogcup.simulation.camera import camera_id, front, jpeg, visible
 
+from .match import Match
 
-def proprio(match, seat):
+
+def proprio(match: Match, seat: str) -> Proprio:
     p = match.plants[seat]
     d = match.scene.data
     i = p.binding.root_body_id
@@ -34,12 +37,12 @@ def proprio(match, seat):
     }
 
 
-def observe(match, seat, *, image=True):
+def observe(match: Match, seat: str | None, *, image=True) -> Observation:
     """Camera policy receives no field-frame pose, other players, target or touch data."""
     mode = match.rules.mode
     if seat not in match.plants and not (mode == "full" and seat is None):
         raise ValueError("必须先入席")
-    result = dict(**match.status(), mode=mode, seat=seat)
+    result: Observation = {**match.status(), "mode": mode, "seat": seat}
     if seat:
         result["self"] = proprio(match, seat)
         result["camera"] = CAMERA.copy()
@@ -50,7 +53,7 @@ def observe(match, seat, *, image=True):
     scene = match.scene
     model, data = scene.model, scene.data
     cam = camera_id(match, seat) if mode == "partial" else None
-    robots = {}
+    robots: dict[str, Body] = {}
     for k, plant in match.plants.items():
         b = plant.binding
         if (
@@ -62,7 +65,8 @@ def observe(match, seat, *, image=True):
         a, v = b.root_qpos_address, b.root_qvel_address
         robots[k] = {"q": data.qpos[a : a + 19].tolist(), "v": data.qvel[v : v + 18].tolist()}
     ball = data.joint("ball_free")
-    result.update(robots=robots, ball=None)
+    result["robots"] = robots
+    result["ball"] = None
     if cam is None or visible(model, data, cam, ball.qpos[:3], model.body("ball").id):
         result["ball"] = {"q": ball.qpos.tolist(), "v": ball.qvel.tolist()}
     return result

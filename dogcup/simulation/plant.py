@@ -7,7 +7,7 @@ import numpy as np
 
 from dogcup.robot.go2 import RESET_HEIGHT, RESET_JOINTS
 from dogcup.robot.state import ProprioState, WorldPose
-from dogcup.sdk.rotation import quat_wxyz_to_matrix, yaw_from_quat
+from dogcup.rotation import quat_wxyz_to_matrix, yaw_from_quat
 
 from .binding import RobotModelBinding
 

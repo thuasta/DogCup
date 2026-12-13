@@ -4,9 +4,9 @@ import secrets
 import time
 from dataclasses import dataclass
 
+from dogcup.protocol import JOINT_TTL_S, ZERO
 from dogcup.robot import JointTarget
 from dogcup.robot.go2 import DT
-from dogcup.sdk.protocol import JOINT_TTL_S, ZERO
 
 
 @dataclass(eq=False)

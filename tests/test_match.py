@@ -1,9 +1,13 @@
+import json
+import math
+
 import numpy as np
 import pytest
 
 from dogcup.GameController import Match, Rules, observe
 from dogcup.robot.go2 import ASSETS, LIMITS
 from dogcup.robot.manifest import load_release_manifest
+from dogcup.robot.state import WorldPose
 from dogcup.sdk import VELOCITY_RANGES
 from dogcup.simulation.camera import front
 
@@ -48,6 +52,40 @@ def test_contact_and_repeatable_reset():
         return m.scene.data.qpos.copy()
 
     np.testing.assert_allclose(run_push(), run_push(), atol=1e-8)
+
+
+def test_rule_scalars_round_trip_through_json():
+    assert Rules(3, np.float32(2.8), 3, 0).rows == 3
+    rules = Rules(np.float64(9.5), np.float32(6), np.int64(2), np.int32(1), seconds=np.uint32(60))
+    assert json.loads(json.dumps(rules.public())) == Rules(9.5, 6, 2, 1, seconds=60).public()
+    for bad in ({"blue": True}, {"red": np.bool_(True)}, {"seconds": 1.2}, {"length": np.inf}):
+        with pytest.raises(ValueError):
+            Rules(**bad)
+
+
+def test_overlapping_touches_count_segments_and_preserve_last_toucher():
+    m = Match()
+    m.play()
+    scene = m.scene
+
+    def contact(blue, red):
+        m.plants["blue_1"].reset(WorldPose(blue, 0, 0))
+        m.plants["red_1"].reset(WorldPose(red, 0, math.pi))
+        scene.place_ball((0, 0, m.rules.field.ball_radius))
+        m.step()
+
+    contact(-0.33, 1)
+    contact(-0.33, 0.33)
+    contact(-1, 0.33)
+    contact(-1, 1)
+    assert m.touches == {"blue_1": 1, "red_1": 1}
+    assert m.tracker.last[0] == "red_1"
+    contact(-0.33, 1)
+    assert m.touches == {"blue_1": 2, "red_1": 1}
+    scene.place_ball((-4.7, 2, 0.11))
+    call = m.step()
+    assert m.events[-1]["last_touch"][0] == "blue_1"
+    assert (call.restart, call.restart_team) == ("corner", 1)
 
 
 def test_decisions_and_clock():

@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import time
 from contextlib import suppress
 
@@ -62,7 +63,7 @@ def test_joints_are_opt_in_and_seat_scoped():
         room.handle(peer, req)
 
 
-def test_targets_are_bounded_and_cancelled():
+def test_targets_are_bounded_and_cancelled(monkeypatch):
     room = Room(fill=False, allow_client_gaits=True)
     peer, host = Peer(), Peer(host=True)
     room.match.play()
@@ -74,9 +75,12 @@ def test_targets_are_bounded_and_cancelled():
     assert not room.handle(peer, req)["joints_clipped"]
     room.tick()
     np.testing.assert_array_equal(room.match.scene.targets[0], DEFAULT)
-    peer.until = time.monotonic() - 1
-    room.tick()
-    assert peer.command == ZERO and not room.match._joint_control
+    with monkeypatch.context() as clock:
+        now = time.monotonic()
+        clock.setattr(time, "monotonic", lambda: now + 0.11)
+        room.tick()
+    assert peer.command == ZERO
+    assert not np.array_equal(room.match.scene.targets[0], DEFAULT)
     for _ in range(3):
         room.tick()
     with pytest.raises(ValueError):
@@ -150,6 +154,8 @@ def test_gait_shutdown_preserves_inference_error():
 
 
 def test_client_gait_wire_and_restart():
+    release = threading.Event()
+
     class Hold:
         def __init__(self):
             self.runs = []
@@ -160,7 +166,7 @@ def test_client_gait_wire_and_restart():
         def step(self, state, command):
             self.runs[-1].append(state.sim_time)
             if len(self.runs) == 1:
-                time.sleep(0.16)
+                assert release.wait(timeout=3)
             return JointTarget(DEFAULT)
 
     async def scenario():
@@ -184,6 +190,13 @@ def test_client_gait_wire_and_restart():
             runner = asyncio.create_task(asyncio.to_thread(drive))
             room.handle(host, {"op": "play"})
             async with asyncio.timeout(3):
+                while not gait.runs or not gait.runs[0]:
+                    if runner.done():
+                        runner.result()
+                    await asyncio.sleep(0.005)
+                while room.match.state.clock_s - gait.runs[0][0] < 0.12:
+                    await asyncio.sleep(0.005)
+                release.set()
                 while not room.match._joint_control:
                     if runner.done():
                         runner.result()
@@ -193,6 +206,7 @@ def test_client_gait_wire_and_restart():
             assert result["phase"] == "finished" and len(gait.runs) >= 3
             assert all(times == sorted(set(times)) for times in gait.runs)
         finally:
+            release.set()
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task

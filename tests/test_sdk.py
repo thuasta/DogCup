@@ -1,8 +1,12 @@
 import subprocess
 import sys
+from contextlib import closing
+from unittest.mock import Mock
+
+import pytest
 
 from dogcup.GameController import Match, Rules, observe
-from dogcup.sdk import focal_length
+from dogcup.sdk import Pilot, focal_length
 from dogcup.sdk.example import Striker
 
 
@@ -37,3 +41,19 @@ def test_striker_uses_packet_intrinsics():
     packet["camera"]["fovy_deg"] = 30
     assert focal_length(packet["camera"]) > 300
     assert 0 < Striker()(packet)[2] < first[2]
+
+
+def test_pilot_accepts_unversioned_rooms_and_closes_on_unknown_version(monkeypatch):
+    ws = Mock()
+    monkeypatch.setattr("dogcup.sdk.client.connect", lambda *args, **kwargs: closing(ws))
+    ws.recv.return_value = '{"seat":"blue_1"}'
+    with Pilot("http://localhost", "blue_1") as pilot:
+        assert pilot.observe()["protocol_version"] == 1
+    pilot.close()
+    ws.close.assert_called_once()
+    for version in ("2", "true", "null"):
+        ws.reset_mock()
+        ws.recv.return_value = '{"seat":"blue_1","protocol_version":' + version + "}"
+        with pytest.raises(RuntimeError, match="protocol version"):
+            Pilot("http://localhost", "blue_1")
+        ws.close.assert_called_once()

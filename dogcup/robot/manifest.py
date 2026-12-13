@@ -77,39 +77,6 @@ class ReleaseManifest:
                         f"artifact {name!r} sha256 mismatch: expected {pin.sha256}, got {actual}"
                     )
 
-    def validate_artifact_root(
-        self,
-        root_name: str,
-        root_dir: Path,
-        *,
-        require_ready: bool = True,
-        verify_hashes: bool = True,
-    ) -> None:
-        normalized_root = root_name.strip().lower()
-        pins = {name: pin for name, pin in self.artifacts.items() if pin.root == normalized_root}
-        if not pins:
-            raise ValueError(f"release manifest has no artifacts for root {normalized_root!r}")
-        if require_ready and not self.ready:
-            raise ValueError(f"release manifest {self.key} is not ready")
-        for name, pin in pins.items():
-            if not pin.path:
-                if pin.required or require_ready:
-                    raise ValueError(f"required artifact {name!r} has no path")
-                continue
-            artifact_path = (root_dir / pin.path).resolve()
-            if not artifact_path.is_file():
-                if pin.required or require_ready:
-                    raise FileNotFoundError(f"artifact {name!r} is missing: {artifact_path}")
-                continue
-            if verify_hashes:
-                if not pin.sha256:
-                    raise ValueError(f"artifact {name!r} has no sha256 pin")
-                actual = sha256_file(artifact_path)
-                if actual.lower() != pin.sha256.lower():
-                    raise ValueError(
-                        f"artifact {name!r} sha256 mismatch: expected {pin.sha256}, got {actual}"
-                    )
-
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()

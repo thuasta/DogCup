@@ -4,13 +4,15 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 
+import numpy as np
+
+from dogcup.protocol import JOINT_TTL_S, RoomPacket, StaleGaitFrame
 from dogcup.robot import Gait, GaitState, JointTarget, Velocity
 
 from .client import Pilot
-from .protocol import JOINT_TTL_S, StaleGaitFrame
 
 
-def gait_state(view: dict) -> GaitState:
+def gait_state(view: RoomPacket) -> GaitState:
     """Extract only local sensors, even in a full-state room."""
     sensors = view.get("client_gait")
     if not sensors:
@@ -18,14 +20,14 @@ def gait_state(view: dict) -> GaitState:
     body = view["self"]
     return GaitState(
         sim_time=view["elapsed"],
-        dof_pos=body["joints"],
-        dof_vel=body["rates"],
-        base_ang_vel=sensors["base_ang_vel"],
-        projected_gravity=sensors["projected_gravity"],
+        dof_pos=np.asarray(body["joints"]),
+        dof_vel=np.asarray(body["rates"]),
+        base_ang_vel=np.asarray(sensors["base_ang_vel"]),
+        projected_gravity=np.asarray(sensors["projected_gravity"]),
     )
 
 
-def run_gait(pilot: Pilot, gait: Gait, policy: Callable[[dict], Velocity]) -> dict:
+def run_gait(pilot: Pilot, gait: Gait, policy: Callable[[RoomPacket], Velocity]) -> RoomPacket:
     """Run one controller per seat until full time, skipping repeated control frames."""
     view = pilot.observe()
     if "client_gait" not in view:

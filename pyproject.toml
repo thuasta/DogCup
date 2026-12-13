@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dogcup"
-version = "0.2.0"
+version = "0.2.1"
 description = "Go2 football: shared MuJoCo matches for humans and SDK pilots"
 requires-python = ">=3.11"
 dependencies = [
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff", "fast-simplification", "trimesh"]
+dev = ["pytest>=8", "ruff", "mypy", "fast-simplification", "trimesh"]
 camera = ["playwright>=1.50"]
 
 [project.scripts]
@@ -24,7 +24,7 @@ include = ["dogcup", "dogcup.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-dogcup = ["web/*", "web/vendor/**/*"]
+dogcup = ["py.typed", "web/*", "web/vendor/**/*"]
 "dogcup.robot" = ["assets/*", "assets/assets/*.obj"]
 
 [tool.ruff]
@@ -35,3 +35,12 @@ src = [".", "research"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.mypy]
+files = [
+  "dogcup/protocol.py", "dogcup/GameController/observation.py", "dogcup/runtime/room.py",
+  "dogcup/sdk/client.py", "dogcup/sdk/gait.py", "research/dogcup_research/evaluation/push_ball.py",
+]
+check_untyped_defs = true
+follow_imports = "silent"
+cache_dir = "outputs/mypy"

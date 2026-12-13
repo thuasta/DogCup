@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from contextlib import asynccontextmanager, suppress
 
 import numpy as np
@@ -6,12 +7,32 @@ import pytest
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
+from dogcup import __main__ as cli
 from dogcup.GameController import Match, Rules
 from dogcup.runtime import frames, three
 from dogcup.runtime.room import Room
 from dogcup.runtime.server import run
 from dogcup.sdk import Pilot
 from dogcup.simulation import camera
+
+
+def test_camera_failure_after_start_is_not_a_usage_error(monkeypatch, capsys):
+    async def fail(room, *_args, **_kwargs):
+        async def render(*_):
+            raise RuntimeError("renderer disconnected")
+
+        room.cameras.capture = render
+        room.cameras.request(room.match, "blue_1")
+        await room.cameras.drain()
+        room.tick()
+
+    monkeypatch.setattr(cli, "run", fail)
+    monkeypatch.setattr(sys, "argv", ["dogcup", "--mode", "camera"])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "renderer disconnected" in err and "usage:" not in err
 
 
 def test_camera_startup_blocks_early_seats_and_only_auto_can_fall_back(monkeypatch):

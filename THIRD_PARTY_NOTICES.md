@@ -4,7 +4,7 @@ This tree is a local development distribution. The following provenance is not a
 
 | Component | Source / changes |
 | --- | --- |
-| `dogcup/GameController`, `dogcup/simulation`, `dogcup/robot`, `dogcup/sdk/rotation.py` | Adapted from local `../robocup_ws/robocup_mujoco`, `feature/touchline-game`, `f05bbfb7fd2bea6807692e5b338ac824d8d49d4f`. Selected state, geometry, referee, manifest and MuJoCo code specialized for Go2; batched reset/forward and PD integration. Full upstream release rights not evaluated. |
+| `dogcup/GameController`, `dogcup/simulation`, `dogcup/robot`, `dogcup/rotation.py` | Adapted from local `../robocup_ws/robocup_mujoco`, `feature/touchline-game`, `f05bbfb7fd2bea6807692e5b338ac824d8d49d4f`. Selected state, geometry, referee, manifest and MuJoCo code specialized for Go2; batched reset/forward and PD integration. Full upstream release rights not evaluated. |
 | `dogcup/web/stadium.js`, `dogcup/web/turf.png` | Variable-size stadium adapted from the same local workbench's `workbench/ui/stadium.js`. Procedurally generated turf from `assets/pitch/turf.png`. The lobby, scoreboard, camera framing and radar reference the Touchline UI in `workbench/ui`. No reflection maps or T2-specific materials were imported. |
 | `dogcup/web/football.png` | Team football texture from the local RoboCup workbench. No T2 robot or policy assets. |
 | Go2 MJCF and meshes | [unitree_rl_mjlab](https://github.com/unitreerobotics/unitree_rl_mjlab/tree/9a8e1313c762e7f21ca9543950c8323a7d24e230), [Apache 2.0](dogcup/robot/assets/LICENSE). Original XML; OBJ visuals decimated and exported as a Three.js rig by `tools/meshes.py`; runtime scene composition adds sensors, field and goalposts. |
