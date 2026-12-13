@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check JavaScript formatting
+        run: npx --yes prettier@3.6.2 --check 'dogcup/web/*.js' tests/browser.cjs
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python 3.12
+        run: uv venv --python 3.12
+
+      - name: Install DogCup and research test dependencies
+        run: uv pip install -e '.[dev]' -e './research[train]'
+
+      - name: Lint with Ruff
+        run: .venv/bin/ruff check .
+
+      - name: Check protocol producers and consumers
+        run: .venv/bin/mypy
+
+      - name: Verify dependency consistency
+        run: uv pip check
+
+      - name: Run pytest suite
+        run: .venv/bin/pytest -q tests research/tests
+
+      - name: Build wheels and verify lightweight SDK import
+        run: |
+          uv build --wheel --out-dir outputs/dist
+          uv build research --wheel --out-dir "$PWD/outputs/dist"
+          uv venv .venv-sdk --python 3.12
+          uv pip install --python .venv-sdk/bin/python 'websockets>=15,<18'
+          uv pip install --python .venv-sdk/bin/python --no-deps outputs/dist/dogcup-*.whl
+          .venv-sdk/bin/python -I -c "from dogcup.sdk import Pilot, Player, focal_length; assert focal_length({'height': 180, 'fovy_deg': 75.0}) > 0"
+          uv pip install --python .venv-sdk/bin/python outputs/dist/*.whl
+          .venv-sdk/bin/python -I -c "from dogcup_research.evaluation import PushBallTrial; assert PushBallTrial().elapsed == 0"

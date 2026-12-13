@@ -16,7 +16,7 @@
 
 ```sh
 uv pip install 'websockets>=15,<18'
-uv pip install --no-deps outputs/dist/dogcup-0.2.0-py3-none-any.whl
+uv pip install --no-deps outputs/dist/dogcup-0.2.1-py3-none-any.whl
 ```
 
 这是同一个 wheel，不是单独发布的精简包。`dogcup.robot` 步态协议另需 NumPy，`dogcup.sdk.example.Striker` 还需 Pillow。运行默认 `Walk` 和 `SmoothWalk` 示例建议正常安装主包。房间启动及 Python 示例见[使用手册](../README.md)。
@@ -36,6 +36,8 @@ uv pip install --no-deps outputs/dist/dogcup-0.2.0-py3-none-any.whl
 `Move(vx, vy, vyaw)`、`StopMove()` 成功返回 `0`，`GetImageSample()` 返回 `(0, jpeg_bytes)`。仅复用 Go2 高层方法签名，异常仍会抛出。成功码不证明已停车。没有 DDS、硬件透传、物理急停或避障实现；真机端的权限、失联制动和姿态阈值须另行验证。
 
 ## 观测与帧龄
+
+字段定义见 [dogcup.protocol](../dogcup/protocol.py)：`Observation` 是按席裁剪的观测，`PlayerPacket` 增加控制帧和规则，`RoomPacket` 再增加局次、租约和实时房间信息。`TypedDict` 供静态检查，不改变 JSON 表示。实时房间的状态响应含 `protocol_version: 1`；网页和 `Pilot` 也接受未提供版本的旧房间，遇到显式不兼容的版本会断开。预览和错误响应不属于状态包。
 
 通用字段包括 `phase`、`score`（蓝、红）、`elapsed`、`tick`、`mode`、`rules`、`seat` 和 `self`。`self` 包含以初始朝向为轴的里程计、速度、高度、姿态、关节位置和速度。`full` 与 `partial` 的 `robots` 和 `ball` 使用场地坐标；`camera` 不含这两个键。三种模式的可见性见[观测表](../README.md#三种观测)。
 

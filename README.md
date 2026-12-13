@@ -24,6 +24,7 @@ uv pip install -e '.[camera]'
 - `W/S` 前后，`A/D` 横移，`Q/E` 或左右键转向，左 `Shift` 加速，空格撤销移动指令。触屏用摇杆和转向按钮。失焦会清空输入。停发速度不等于机械瞬间静止。
 - 右上切换跟随、第一视角、全场、俯视；跟随时拖动环视，滚轮缩放、双击复位。追球只在球可见时生效。暂停、继续和重新开球保留比分与已用时间。终场点重新开球可清零再赛。
 - 可直接接管示例，不能抢占真人或外部 SDK。被接管后离席的 Go2 原地待命，不自动交还示例。想让所有无人席空置，关闭「示例 SDK 自动补位」。
+- 网页握手或单次请求超过 3 秒未完成时，清空输入并断开重连。重连后返回大厅，需重新选席，不会重放指令。遇到协议版本不兼容则停止重试。
 
 ```sh
 .venv/bin/dogcup --open --port 8799 --length 12.5 --width 8 --blue 2 --red 3 --mode partial
@@ -89,6 +90,7 @@ with Pilot("http://127.0.0.1:8799/", "red_1") as pilot:
 | 目录 | 职责 |
 | --- | --- |
 | `dogcup/sdk`、`dogcup/sdk/example` | 球员接口、客户端步态循环、示例前锋和步态 |
+| `dogcup/protocol.py`、`dogcup/rotation.py` | 协议版本、消息类型和控制常量只依赖标准库；旋转运算另用 NumPy |
 | `dogcup/GameController` | 规则、时钟、观测过滤、裁判和同步步进 |
 | `dogcup/simulation`、`dogcup/robot` | MuJoCo 场景、触球和相机；Go2 模型、步态及资产 |
 | `dogcup/runtime`、`dogcup/web` | 实时房间、席位、取帧、传输与本机面板 |
@@ -96,5 +98,7 @@ with Pilot("http://127.0.0.1:8799/", "red_1") as pilot:
 | `tools`、`tests`、`docs` | 离线工具、测试与文档。生成物统一放在本地 `outputs/` |
 
 比赛、训练和评测共用 [Match.step](dogcup/GameController/match.py)。物理步长 2 ms，步态控制周期 20 ms。`step` 返回判决时保留过线瞬间供离线计分；连续比赛用 `resume_after(call)` 复位。单段计时，进球重开，界外按判罚摆球后自由继续，不限制定位球专属开球权。仅交互局会在倒地或跑出过久且出生点空闲时复位。大阵容尤其全员摄像头时可能慢于实时，时钟按仿真时间推进。
+
+`partial` 模式的内置补位在首帧一起决策，随后按球衣号错开可见性计算，红蓝同号同步，每席保持 10 Hz。外部 SDK 的观测频率不受该调度影响。[11 对 11 耗时对照](docs/verification.md#房间步进)
 
 基于 `robocup_mujoco` 的 `feature/touchline-game` 快照 `f05bbfb`。只有人类和 SDK 两种比赛入口，无 ROS 桥接或硬件透传。来源及使用限制见[资产说明](THIRD_PARTY_NOTICES.md)。

@@ -1,6 +1,6 @@
 # DogCup Research
 
-`dogcup-research` 是独立 Python 包，依赖 `dogcup>=0.2.0`。从仓库根目录选择一条安装命令：只用锁步评测选第一条，Gymnasium 技能环境选 `train`，包含 UniLab 和 Torch 的完整示例选 `unilab`。
+`dogcup-research` 是独立 Python 包，依赖 `dogcup>=0.2.1`。从仓库根目录选择一条安装命令：只用锁步评测选第一条，Gymnasium 技能环境选 `train`，包含 UniLab 和 Torch 的完整示例选 `unilab`。
 
 ```sh
 uv pip install -e . -e ./research
