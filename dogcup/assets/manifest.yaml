@@ -1,0 +1,16 @@
+schema_version: 1
+robot: go2
+product_version: "1"
+status: ready
+repositories:
+  go2:
+    url: https://github.com/unitreerobotics/unitree_rl_mjlab
+    commit: 9a8e1313c762e7f21ca9543950c8323a7d24e230
+  gait:
+    url: https://huggingface.co/diasAiMaster/unitree-go2-velocity-flat
+    commit: 9a723b7ab0784cd86abb942836aa1f208ddde891
+artifacts:
+  robot: {path: scene_go2.xml, sha256: 97c7ece37cb37666f2767abb4449c3a8a6a2a0e90716d14940e09423f5d426ef}
+  config: {path: deploy.yaml, sha256: a86582e599411ebaa011cb30f1711497a50a21230decf9c91bd02cb43d1e5300}
+  policy: {path: policy.onnx, sha256: fbb8b61b12f2cd44dfc889f33566a8be2438124efee88b60c700b9605a94187a}
+  weights: {path: policy.onnx.data, sha256: 40474dd235917877d657085f3f0a2d485d10e947e3599cad5328337e32222a74}

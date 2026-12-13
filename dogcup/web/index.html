@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>DogCup · Go2 足球场</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="utilities.css">
+  <link rel="stylesheet" href="court.css">
+</head>
+<body>
+<main>
+  <section id="stadium" aria-label="比赛球场">
+    <canvas id="pitch"></canvas>
+    <img id="feed" hidden alt="Go2 前置相机">
+    <div id="loading" role="status">正在连接球场</div>
+    <div id="brand" class="flex items-center gap-2">
+      <span class="crest"><i data-icon="goal"></i></span>DogCup
+    </div>
+    <div id="score" class="flex items-center">
+      <span class="blue">蓝</span><b id="blueScore">0</b>
+      <div><time>03:00</time><small id="phase">待开球</small></div>
+      <b id="redScore">0</b><span class="red">红</span>
+    </div>
+    <div id="clockTools" class="flex gap-2">
+      <button id="pause" title="暂停比赛" hidden><i data-icon="pause"></i></button>
+      <button id="kickoff" title="重新开球" hidden><i data-icon="rotate-ccw"></i></button>
+      <button id="edit" title="比赛设置" hidden><i data-icon="settings-2"></i></button>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <div id="bottom" class="flex items-center justify-between gap-2">
+      <div id="identity" class="flex items-center gap-2"><span id="dot"></span><strong id="who">Go2</strong><span id="readout"></span></div>
+      <div class="flex gap-2" id="views">
+        <button title="跟随" data-view="follow"><i data-icon="gamepad-2"></i></button>
+        <button title="全场" data-view="top"><i data-icon="eye"></i></button>
+        <button title="第一视角" data-view="first"><i data-icon="video"></i></button>
+        <button title="全屏" id="fullscreen"><i data-icon="maximize"></i></button>
+      </div>
+    </div>
+    <div id="touch" hidden>
+      <div id="stick" aria-label="移动"><span></span></div>
+      <div class="flex gap-2">
+        <button data-key="KeyQ" title="左转"><i data-icon="rotate-ccw"></i></button>
+        <button data-key="KeyE" title="右转"><i data-icon="rotate-ccw"></i></button>
+      </div>
+    </div>
+  </section>
+  <aside id="panel">
+    <header class="flex justify-between items-center">
+      <h1>开一场比赛</h1>
+      <div class="flex gap-2">
+        <button id="copy" title="复制本机玩家链接" hidden><i data-icon="monitor"></i></button>
+        <button id="close" title="收起设置" hidden><i data-icon="x"></i></button>
+      </div>
+    </header>
+    <form id="setup">
+      <div class="scroll">
+        <fieldset id="configuration">
+          <div class="labels"><legend>球场尺寸</legend><span>米</span></div>
+          <div class="row">
+            <label class="numeric">长<input name="length" type="number" min="3" max="150" step="any" required></label>
+            <label class="numeric">宽<input name="width" type="number" min="2" max="150" step="any" required></label>
+          </div>
+          <div class="row presets">
+            <button type="button" data-size="6,4">6 × 4</button>
+            <button type="button" data-size="9,6">9 × 6</button>
+            <button type="button" data-size="22,14">22 × 14</button>
+          </div>
+          <div class="labels"><legend>队伍席位</legend><span id="total"></span></div>
+          <div class="row">
+            <label class="numeric team blue">蓝队<input name="blue" type="number" min="0" max="11" required></label>
+            <label class="numeric team red">红队<input name="red" type="number" min="0" max="11" required></label>
+          </div>
+          <label class="toggle flex items-center justify-between">示例 SDK 自动补位<input name="fill" type="checkbox" role="switch"></label>
+          <div class="labels"><legend>球员观测</legend></div>
+          <div class="row modes">
+            <label><input type="radio" name="mode" value="full"><span>全状态</span></label>
+            <label><input type="radio" name="mode" value="partial"><span>部分观测</span></label>
+            <label><input type="radio" name="mode" value="camera"><span>摄像头</span></label>
+          </div>
+          <label class="numeric duration">比赛时间<input name="seconds" type="number" min="1" max="86400" required>秒</label>
+        </fieldset>
+        <div class="labels"><label for="seat">我的席位</label><span id="rosterCount"></span></div>
+        <select id="seat"></select>
+        <div id="roster"></div>
+      </div>
+      <footer>
+        <p role="alert" hidden></p>
+        <button class="primary" type="submit" disabled><i data-icon="play"></i><span>开球</span></button>
+        <button type="button" class="secondary" id="join" hidden>接管席位</button>
+        <button type="button" class="secondary" id="leave" hidden>离开席位</button>
+      </footer>
+    </form>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

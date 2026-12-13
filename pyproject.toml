@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dogcup"
+version = "0.1.0"
+description = "Go2 football: shared MuJoCo matches for humans and SDK pilots"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=2", "mujoco==3.17.0", "onnxruntime>=1.20", "pyyaml>=6",
+  "pillow>=10", "websockets>=15,<18",
+]
+
+[project.optional-dependencies]
+train = ["gymnasium>=1.0"]
+dev = ["pytest>=8", "ruff", "fast-simplification", "trimesh"]
+unilab = ["gymnasium>=1.0", "unilab==1.6.7", "tensordict"]
+
+[project.scripts]
+dogcup = "dogcup.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["dogcup", "dogcup._core*"]
+
+[tool.setuptools.package-data]
+dogcup = ["assets/*", "assets/assets/*", "web/*", "web/vendor/**/*"]
+
+[tool.ruff]
+extend-exclude = ["dogcup/_core", ".run"]
+line-length = 104
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
