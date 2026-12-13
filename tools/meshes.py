@@ -9,6 +9,7 @@ import numpy as np
 import trimesh
 
 ROOT = Path(__file__).resolve().parents[1] / "dogcup"
+ASSETS = ROOT / "robot/assets"
 
 
 def build(source):
@@ -17,8 +18,8 @@ def build(source):
         mesh.merge_vertices(merge_norm=True, merge_tex=True)
         count = 3200 if path.name == "base_4.obj" else min(1600, max(250, len(mesh.faces) // 8))
         mesh = mesh.simplify_quadric_decimation(face_count=count)
-        mesh.export(ROOT / "assets/assets" / path.name, include_normals=False, include_texture=False)
-    m = mj.MjModel.from_xml_path(str(ROOT / "assets/scene_go2.xml"))
+        mesh.export(ASSETS / "assets" / path.name, include_normals=False, include_texture=False)
+    m = mj.MjModel.from_xml_path(str(ASSETS / "scene_go2.xml"))
     # Export compiled mesh-space transforms, including MuJoCo's inertial-frame recentering.
     blobs = bytearray()
     shapes, links = [], []

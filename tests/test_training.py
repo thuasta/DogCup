@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("gymnasium")
-from dogcup.training import SkillEnv
+from dogcup.learning import SkillEnv
 
 
 def test_actor_filter_delay_and_seed():
@@ -40,7 +40,7 @@ def test_tensor_contract_selective_reset_and_timeout():
     from unilab.base.contracts import EnvProtocol
     from unilab.base.contracts.probe import probe_env_contract
 
-    from dogcup.unilab import make_env
+    from dogcup.integrations.unilab import make_env
 
     probe = probe_env_contract(make_env)
     assert (probe.obs_dim, probe.action_dim, probe.produces_completion_receipts) == (38, 3, False)

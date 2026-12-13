@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from .field import FieldSpec
+
+
+@dataclass(frozen=True, slots=True)
+class RefereeCall:
+    """What the physics referee decided this tick."""
+
+    kind: str  # "goal" | "out"
+    sim_time: float
+    ball: tuple[float, float, float]
+    team: int | None = None
+    detail: str = ""
+    restart: str | None = None
+    restart_team: int | None = None
+    restart_position: tuple[float, float, float] | None = None
+
+    def to_payload(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "kind": self.kind,
+            "team": self.team,
+            "detail": self.detail,
+            "sim_time_s": float(self.sim_time),
+            "ball": [round(float(value), 3) for value in self.ball],
+        }
+        if self.restart is not None:
+            payload["restart"] = self.restart
+            payload["restart_team"] = self.restart_team
+        if self.restart_position is not None:
+            payload["restart_position"] = list(self.restart_position)
+        return payload
+
+
+class AutoReferee:
+    """Goal / out-of-bounds detection with latch and set-play direction.
+
+    ``team_for_positive_x`` is the score index of the team attacking the ``+x``
+    goal.  ``team_of`` resolves a robot id to its score index so the referee can
+    turn "who touched it last" into throw-in / corner / goal-kick direction.
+    """
+
+    def __init__(
+        self,
+        field: FieldSpec,
+        *,
+        team_for_positive_x: int = 0,
+        margin_m: float = 0.02,
+        goal_mouth_margin_m: float | None = None,
+        team_of: Callable[[str], int] | None = None,
+    ) -> None:
+        self.field = field
+        self.team_for_positive_x = int(team_for_positive_x)
+        self.margin = float(margin_m)
+        self.goal_mouth_margin = (
+            self.field.ball_radius if goal_mouth_margin_m is None else float(goal_mouth_margin_m)
+        )
+        self._team_of = team_of
+        self._outside = False
+        self._last_call: RefereeCall | None = None
+
+    def reset(self) -> None:
+        self._outside = False
+        self._last_call = None
+
+    @property
+    def last_call(self) -> RefereeCall | None:
+        return self._last_call
+
+    # -- main entry ------------------------------------------------------
+    def update(
+        self,
+        ball: tuple[float, float, float],
+        sim_time: float,
+        *,
+        last_touch: tuple[str, float] | None = None,
+        phase=None,
+    ) -> RefereeCall | None:
+        x, y, z = (float(value) for value in ball)
+        field = self.field
+        clearance = field.ball_radius + self.margin
+        if phase is not None and getattr(phase, "value", str(phase)) != "play":
+            # No judging outside PLAY; keep the latch clear so the first
+            # crossing after the whistle is reported.
+            self._outside = False
+            return None
+        inside = abs(x) <= field.half_length + clearance and abs(y) <= field.half_width + clearance
+        if inside:
+            self._outside = False
+            return None
+        if self._outside:
+            return None
+
+        call: RefereeCall | None = None
+        if abs(y) > field.half_width + clearance:
+            call = self._out_call(
+                "touch_line", (x, y, z), sim_time, last_touch, side=1 if y > 0 else -1
+            )
+        elif abs(x) > field.half_length + clearance:
+            if (
+                abs(y) + self.goal_mouth_margin <= field.goal_half_width
+                and z + field.ball_radius <= field.goal_height
+            ):
+                scoring_team = self.team_for_positive_x if x > 0 else 1 - self.team_for_positive_x
+                call = RefereeCall(
+                    kind="goal",
+                    sim_time=float(sim_time),
+                    ball=(x, y, z),
+                    team=int(scoring_team),
+                    detail="goal_line",
+                    restart="kickoff",
+                    # The conceding team kicks off.
+                    restart_team=1 - int(scoring_team),
+                    restart_position=self._kickoff_position(),
+                )
+            else:
+                call = self._out_call(
+                    "goal_line_wide",
+                    (x, y, z),
+                    sim_time,
+                    last_touch,
+                    side=1 if x > 0 else -1,
+                    at_goal_line=True,
+                )
+        if call is not None:
+            self._outside = True
+            self._last_call = call
+        return call
+
+    # -- helpers ---------------------------------------------------------
+    def _out_call(
+        self,
+        detail: str,
+        ball: tuple[float, float, float],
+        sim_time: float,
+        last_touch: tuple[str, float] | None,
+        *,
+        side: int,
+        at_goal_line: bool = False,
+    ) -> RefereeCall:
+        toucher_team = self._team_of_touch(last_touch)
+        restart, restart_team, position = self._set_play_for_out(
+            side=side, at_goal_line=at_goal_line, ball=ball, toucher_team=toucher_team
+        )
+        return RefereeCall(
+            kind="out",
+            sim_time=float(sim_time),
+            ball=ball,
+            detail=detail,
+            restart=restart,
+            restart_team=restart_team,
+            restart_position=position,
+        )
+
+    def _set_play_for_out(
+        self,
+        *,
+        side: int,
+        at_goal_line: bool,
+        ball: tuple[float, float, float],
+        toucher_team: int | None,
+    ) -> tuple[str | None, int | None, tuple[float, float, float] | None]:
+        field = self.field
+        x, y, _z = ball
+        if not at_goal_line:
+            # Touchline: the other team throws in.
+            team = None if toucher_team is None else 1 - toucher_team
+            position = (
+                max(-field.half_length, min(field.half_length, x)),
+                side * field.half_width,
+                field.ball_radius,
+            )
+            return "throw_in", team, position
+
+        attacking = self.team_for_positive_x if side > 0 else 1 - self.team_for_positive_x
+        defending = 1 - attacking
+        if toucher_team == defending:
+            # Defender put it out over their own goal line -> corner for attackers.
+            position = (
+                side * field.half_length,
+                (1 if y >= 0 else -1) * field.half_width,
+                field.ball_radius,
+            )
+            return "corner", attacking, position
+        depth = field.goal_area_length if field.goal_area_length is not None else field.length * 0.12
+        width = field.goal_area_width if field.goal_area_width is not None else field.width * 0.45
+        position = (
+            side * (field.half_length - depth),
+            (1 if y >= 0 else -1) * width * 0.5,
+            field.ball_radius,
+        )
+        return "goal_kick", defending, position
+
+    def _team_of_touch(self, last_touch: tuple[str, float] | None) -> int | None:
+        if last_touch is None or self._team_of is None:
+            return None
+        robot_id = last_touch[0]
+        try:
+            return int(self._team_of(robot_id))
+        except (KeyError, ValueError):
+            return None
+
+    def _kickoff_position(self) -> tuple[float, float, float]:
+        return (0.0, 0.0, self.field.ball_radius)

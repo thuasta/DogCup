@@ -4,6 +4,7 @@ const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const output = 'outputs/browser';
 const { once } = require('node:events');
 const backend = spawn(process.env.PYTHON || '.venv/bin/python', ['-m', 'dogcup'], {
   stdio: ['ignore', 'pipe', 'inherit'],
@@ -20,7 +21,7 @@ async function hostURL() {
 }
 async function shot(page, name) {
   await page.waitForTimeout(360);
-  await page.screenshot({ path: `proof/${name}.png` });
+  await page.screenshot({ path: `${output}/${name}.png` });
   const stats = await page.evaluate(async () => {
     const from = document.querySelector('#feed').hidden
       ? document.querySelector('#pitch')
@@ -83,7 +84,7 @@ async function play(page) {
 }
 async function main() {
   const url = await hostURL();
-  fs.mkdirSync('proof', { recursive: true });
+  fs.mkdirSync(output, { recursive: true });
   const args =
     process.platform === 'darwin'
       ? ['--use-angle=metal', '--enable-gpu']
@@ -189,7 +190,7 @@ async function main() {
   await phone.setViewportSize({ width: 844, height: 390 });
   await shot(phone, 'landscape');
   assert.deepEqual(errors, []);
-  fs.writeFileSync('proof/browser.json', JSON.stringify(evidence, null, 2) + '\n');
+  fs.writeFileSync(`${output}/browser.json`, JSON.stringify(evidence, null, 2) + '\n');
 }
 main()
   .catch((err) => {

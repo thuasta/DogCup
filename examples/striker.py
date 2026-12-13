@@ -3,7 +3,7 @@
 import argparse
 import time
 
-from dogcup.pilot import Striker
+from dogcup.players import Striker
 from dogcup.sdk import Pilot
 
 

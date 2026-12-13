@@ -8,8 +8,7 @@ import torch
 from torch import nn
 
 from dogcup.sdk import Pilot
-from dogcup.training import decode_velocity, encode
-from dogcup.unilab import make_env
+from dogcup.sdk.features import decode_velocity, encode
 
 
 def actor(dim):
@@ -20,6 +19,8 @@ def train(args):
     from unilab.base.contracts import EnvProtocol
     from unilab.base.contracts.probe import probe_env_contract
     from unilab.rl.adapters.rsl_rl.vec_env import RslRlVecEnvAdapter
+
+    from dogcup.integrations.unilab import make_env
 
     options = {"task": args.task, "mode": args.mode, "seed": args.seed, "seconds": 6}
     probe = probe_env_contract(make_env, options)
@@ -106,7 +107,7 @@ if __name__ == "__main__":
     parser.add_argument("--steps", type=int, default=16)
     parser.add_argument("--updates", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--output", type=Path, default=Path(".run/actor.pt"))
+    parser.add_argument("--output", type=Path, default=Path("outputs/learning/actor.pt"))
     parser.add_argument("--url", help="Play the saved policy instead of training")
     parser.add_argument("--seat", default="blue_1")
     args = parser.parse_args()

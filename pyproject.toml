@@ -21,13 +21,15 @@ unilab = ["gymnasium>=1.0", "unilab==1.6.7", "tensordict"]
 dogcup = "dogcup.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["dogcup", "dogcup._core*"]
+include = ["dogcup", "dogcup.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
-dogcup = ["assets/*", "assets/assets/*", "web/*", "web/vendor/**/*"]
+dogcup = ["web/*", "web/vendor/**/*"]
+"dogcup.robot" = ["assets/*", "assets/assets/*.obj"]
 
 [tool.ruff]
-extend-exclude = ["dogcup/_core", ".run"]
+extend-exclude = ["outputs"]
 line-length = 104
 
 [tool.pytest.ini_options]

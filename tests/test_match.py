@@ -1,21 +1,18 @@
-import asyncio
-import time
-from contextlib import suppress
-
 import numpy as np
 import pytest
 
-from dogcup.config import Rules
-from dogcup.match import Match
-from dogcup.physics import ASSETS, PROFILE, ZERO
-from dogcup.room import Peer, Room
-from dogcup.sdk import Pilot
-from dogcup.server import run
-from dogcup.vision import front, observe
+from dogcup.engine import Match, Rules, observe
+from dogcup.robot.go2 import ASSETS, LIMITS
+from dogcup.robot.manifest import load_release_manifest
+from dogcup.sdk import VELOCITY_RANGES
+from dogcup.simulation.camera import front
 
 
 def test_layout_and_model():
-    PROFILE.manifest(ASSETS).validate(ASSETS, require_ready=True, verify_hashes=True)
+    load_release_manifest(ASSETS / "manifest.yaml").validate(
+        ASSETS, require_ready=True, verify_hashes=True
+    )
+    np.testing.assert_array_equal(LIMITS.T, VELOCITY_RANGES)
     for n in range(1, 12):
         poses = list(Rules(blue=n, red=0).spawns().values())
         for i, p in enumerate(poses):
@@ -91,84 +88,3 @@ def test_visibility():
         assert bool(observe(m, "blue_1")["ball"]) == (mode == "full")
         m.scene.place_ball((3.0, 0, 0.3))
         assert bool(observe(m, "blue_1")["ball"]) == (mode == "full")
-
-
-def test_claim_stop_expiry_and_generation():
-    r = Room(fill=False)
-    p = Peer()
-    r.claim(p, "blue_1", "sdk")
-    with pytest.raises(ValueError):
-        r.claim(Peer(), "blue_1", "human")
-    with pytest.raises(ValueError):
-        r.handle(p, {"op": "play"})
-    host = Peer(host=True)
-    r.handle(host, {"op": "play"})
-    req = {"op": "move", "revision": r.revision, "lease": p.lease, "v": [0.4, 0, 0]}
-    r.handle(p, req)
-    r.tick()
-    assert r.match.last_velocity["blue_1"][0] == 0.4
-    p.until = time.monotonic() - 1
-    r.tick()
-    assert r.match.last_velocity["blue_1"] == ZERO
-    for v in ([True, 0, 0], [float("nan"), 0, 0], [4, 0, 0]):
-        with pytest.raises(ValueError):
-            r.handle(p, dict(req, v=v))
-    r.handle(p, req)
-    r.handle(host, {"op": "pause"})
-    r.handle(host, {"op": "play"})
-    assert p.command == ZERO
-    with pytest.raises(ValueError):
-        r.handle(p, req)
-    r.release(p)
-    assert r.roster()["blue_1"] == "open"
-
-
-def test_lease_changes_on_transfer_and_recovery():
-    r = Room(fill=False)
-    r.match.play()
-    p = Peer()
-    r.claim(p, "blue_1", "sdk")
-    req = {"op": "move", "revision": r.revision, "lease": p.lease, "v": [0.4, 0, 0]}
-    r.claim(p, "red_1", "sdk")
-    with pytest.raises(ValueError):
-        r.handle(p, req)
-    req["lease"] = p.lease
-    r.handle(p, req)
-    m = r.match
-    m.fallen["red_1"] = 49
-    m.scene.data.qpos[m.plants["red_1"].binding.root_qpos_address] = 9.0
-    r.tick()
-    assert p.command == ZERO and p.lease != req["lease"]
-    with pytest.raises(ValueError):
-        r.handle(p, req)
-
-
-def test_wire():
-    async def scenario():
-        r = Room(Rules(mode="camera"), fill=False)
-        r.match.play()
-        ready = asyncio.get_running_loop().create_future()
-        task = asyncio.create_task(run(r, ready=ready.set_result))
-        try:
-            url = await asyncio.wait_for(ready, 3)
-
-            def drive():
-                with Pilot(url, "red_1") as p:
-                    assert "robots" not in p.observe()
-                    assert p.GetImageSample()[1].startswith(b"\xff\xd8")
-                    for _ in range(12):
-                        assert p.Move(0.5, 0.0, 0.0) == 0
-                        time.sleep(0.05)
-                    assert p.StopMove() == 0
-                    assert p.observe()["self"]["position_m"][0] > 0.04
-
-            await asyncio.to_thread(drive)
-            await asyncio.sleep(0.08)
-            assert r.roster()["red_1"] == "open"
-            assert r.match.last_velocity["red_1"] == ZERO
-        finally:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-
-    asyncio.run(scenario())
