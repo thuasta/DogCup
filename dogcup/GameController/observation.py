@@ -42,8 +42,8 @@ def observe(match, seat, *, image=True):
     result = dict(**match.status(), mode=mode, seat=seat)
     if seat:
         result["self"] = proprio(match, seat)
-    if mode == "camera":
         result["camera"] = CAMERA.copy()
+    if mode == "camera":
         if image:
             result["jpeg"] = base64.b64encode(jpeg(front(match, seat))).decode("ascii")
         return result

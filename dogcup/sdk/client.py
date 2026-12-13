@@ -6,10 +6,14 @@ import math
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Iterable
+from itertools import islice
 from numbers import Real
 from urllib.parse import urlsplit
 
 from websockets.sync.client import connect
+
+from .protocol import StaleGaitFrame
 
 
 def _component(value):
@@ -76,6 +80,21 @@ class Pilot(Player):
             self.ws.close()
             raise
 
+    def joints(self, q_des: Iterable[float], *, view: dict) -> dict:
+        """Send joint angles tied to the exact seat observation used for inference."""
+        try:
+            angles = [_component(x) for x in islice(q_des, 13)]
+        except TypeError:
+            angles = None
+        return self._call(
+            "joints",
+            q_des=angles,
+            seat=view["seat"],
+            tick=view["tick"],
+            revision=view["revision"],
+            lease=view["lease"],
+        )
+
     def _call(self, op, **params):
         with self.lock:
             if op == "move":
@@ -87,6 +106,8 @@ class Pilot(Player):
                 self.ws.close()
                 raise
             if "error" in view:
+                if view.get("code") == "stale_gait_frame":
+                    raise StaleGaitFrame(view["error"])
                 raise ValueError(view["error"])
             if view["seat"] != self.seat:
                 raise RuntimeError("Seat released. Join the new match explicitly.")

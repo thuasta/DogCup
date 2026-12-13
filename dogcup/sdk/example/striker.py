@@ -5,10 +5,30 @@ import io
 import math
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from dogcup.sdk import focal_length
 from dogcup.sdk.rotation import yaw_from_quat
+
+
+def _ball_column(image, camera):
+    if camera.get("renderer") == "three":
+        # Look for black patches surrounded by white panels below the stands.
+        # Keep the kernel size independent of the host's camera resolution.
+        image.draft("RGB", (320, 180))
+        small = image.resize((320, 180), Image.Resampling.BILINEAR)
+        r, g, b = np.asarray(small)[45:].transpose(2, 0, 1)
+        hi = np.maximum(np.maximum(r, g), b)
+        lo = np.minimum(np.minimum(r, g), b)
+        white = (lo > 105) & (hi - lo < 25)
+        neighborhood = Image.fromarray(white.astype(np.uint8) * 255).filter(ImageFilter.BoxBlur(4))
+        _, cols = np.where((hi < 60) & (np.asarray(neighborhood) > 65))
+        if len(cols) < 8:
+            return None
+        return (float(np.median(cols)) + 0.5) * camera["width"] / small.width
+    r, g, b = np.asarray(image, dtype=np.int16).transpose(2, 0, 1)
+    _, cols = np.where((g - r > 65) & (g - b > 65))
+    return float(cols.mean()) if len(cols) >= 5 else None
 
 
 class Striker:
@@ -21,12 +41,12 @@ class Striker:
             return (0, 0, 0)
         now = view["elapsed"]
         if view["mode"] == "camera":
-            image = Image.open(io.BytesIO(base64.b64decode(view["jpeg"])))
-            r, g, b = np.asarray(image, dtype=np.int16).transpose(2, 0, 1)
-            _, cols = np.where((g - r > 65) & (g - b > 65))
-            if len(cols) < 5:
+            camera = view["camera"]
+            with Image.open(io.BytesIO(base64.b64decode(view["jpeg"]))) as image:
+                column = _ball_column(image, camera)
+            if column is None:
                 return self._search(now)
-            angle = math.atan((image.width / 2 - cols.mean()) / focal_length(view["camera"]))
+            angle = math.atan((camera["width"] / 2 - column) / focal_length(camera))
             speed = 0.85
         else:
             if view["ball"] is None:

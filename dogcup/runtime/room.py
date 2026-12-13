@@ -4,19 +4,22 @@ import secrets
 import time
 
 import mujoco as mj
+import numpy as np
 
-from dogcup.engine import Match, Rules, observe
-from dogcup.players import Striker
-from dogcup.robot.go2 import DT, velocity
-from dogcup.sdk.protocol import COMMAND_TTL_S
+from dogcup.GameController import Match, Rules, observe
+from dogcup.robot import JointTarget
+from dogcup.robot.go2 import DT, JOINTS, velocity
+from dogcup.sdk.example import Striker
+from dogcup.sdk.protocol import COMMAND_TTL_S, JOINT_TTL_S, StaleGaitFrame
 
 from .frames import Cameras
 from .seats import Seats
 
 
 class Room:
-    def __init__(self, rules=None, *, fill=True, gait=None):
+    def __init__(self, rules=None, *, fill=True, gait=None, allow_client_gaits=False):
         self.key = secrets.token_urlsafe(18)
+        self.allow_client_gaits = allow_client_gaits
         self.cameras = Cameras()
         self.seats = Seats(())
         self.gait = {"gait": gait} if gait else {}
@@ -28,6 +31,9 @@ class Room:
             if peer:
                 self.release(peer)
         self.match = match
+        if self.allow_client_gaits:
+            # All seats use the same Go2. Read limits by name in policy order, not XML order.
+            self.joint_limits = np.array([match.scene.model.joint(k).range for k in JOINTS]).T
         self.seats = Seats(match.plants)
         self.fill = fill
         self.bots = dict.fromkeys(match.plants) if fill else {}
@@ -37,7 +43,7 @@ class Room:
         self.revision += 1
         for peer in self.seats.owners.values():
             if peer:
-                peer.stop()
+                peer.stop(0)
         self.bots = {k: Striker() for k in self.bots}
         self.bot_actions = {}
         self.cameras.clear()
@@ -64,8 +70,10 @@ class Room:
         self.cameras.clear(seat)
 
     def tick(self):
-        actions = self.seats.commands()
+        if self.cameras.error:
+            raise ValueError(f"前视相机渲染失败：{self.cameras.error}") from self.cameras.error
         m = self.match
+        actions, joints = self.seats.commands(m.ticks)
         if m.phase != "play":
             return
         for k, bot in self.bots.items():
@@ -74,6 +82,7 @@ class Room:
                 if frame and m.ticks - frame.tick < 20:
                     if self.bot_actions.get(k, (None,))[0] != frame.tick:
                         view = observe(m, k, image=False)
+                        view["camera"] = self.cameras.lens.copy()
                         view["jpeg"] = frame.jpeg
                         self.bot_actions[k] = frame.tick, bot(view)
                     actions[k] = self.bot_actions[k][1]
@@ -81,7 +90,7 @@ class Room:
                 if m.ticks % 5 == 0 or k not in self.bot_actions:
                     self.bot_actions[k] = bot(observe(m, k))
                 actions[k] = self.bot_actions[k]
-        call = m.step(actions)
+        call = m.step(actions, joint_targets=joints)
         if call:
             m.resume_after(call)
             self.invalidate()
@@ -100,6 +109,15 @@ class Room:
         m = self.match
         if peer.seat or m.rules.mode == "full":
             view = observe(m, peer.seat, image=False)
+            if peer.seat:
+                view["camera"] = self.cameras.lens.copy()
+            if self.allow_client_gaits and peer.kind == "sdk":
+                state = m.plants[peer.seat].read_proprio()
+                view["client_gait"] = {
+                    "period_s": DT,
+                    "base_ang_vel": state.base_ang_vel.tolist(),
+                    "projected_gravity": state.projected_gravity.tolist(),
+                }
             if peer.seat and (m.rules.mode == "camera" or want_image):
                 frame = self.cameras.request(m, peer.seat)
                 if frame:
@@ -137,18 +155,43 @@ class Room:
         elif op == "observe":
             pass
         elif op == "stop":
-            peer.stop()
-        elif op == "move":
-            peer.stop()
+            peer.stop(self.match.ticks + 1)
+        elif op in ("move", "joints"):
             if (
                 not peer.seat
+                or req.get("seat", peer.seat) != peer.seat
                 or req.get("lease") != peer.lease
                 or req.get("revision") != self.revision
                 or self.match.phase != "play"
             ):
+                peer.stop()
                 raise ValueError("席位或局次失效，或比赛已暂停")
-            peer.command = velocity(req.get("v"))
-            peer.until = time.monotonic() + COMMAND_TTL_S
+            if op == "joints":
+                if not self.allow_client_gaits or peer.kind != "sdk":
+                    peer.stop()
+                    raise ValueError("本场未开放 SDK 步态控制")
+                tick = req.get("tick")
+                if type(tick) is not int or not 0 <= tick <= self.match.ticks:
+                    peer.stop()
+                    raise ValueError("无效的步态观测帧")
+                if tick < peer.joint_tick or (self.match.ticks - tick) * DT >= JOINT_TTL_S:
+                    raise StaleGaitFrame("步态观测已失效")
+                peer.stop()
+                q = req.get("q_des")
+                if not isinstance(q, list) or not all(type(x) in (int, float) for x in q):
+                    raise ValueError("关节目标必须是数字数组")
+                target = JointTarget(q)
+                limited = np.clip(target.q_des, *self.joint_limits)
+                peer.command = JointTarget(limited)
+                peer.joint_tick = tick
+                peer.until = time.monotonic() + JOINT_TTL_S
+                return dict(
+                    **self.packet(peer), joints_clipped=not np.array_equal(limited, target.q_des)
+                )
+            else:
+                peer.stop(self.match.ticks + 1)
+                peer.command = velocity(req.get("v"))
+                peer.until = time.monotonic() + COMMAND_TTL_S
         elif not peer.host:
             raise ValueError("需要主场权限")
         elif op == "preview":

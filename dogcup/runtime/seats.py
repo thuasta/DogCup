@@ -4,7 +4,9 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from dogcup.sdk.protocol import ZERO
+from dogcup.robot import JointTarget
+from dogcup.robot.go2 import DT
+from dogcup.sdk.protocol import JOINT_TTL_S, ZERO
 
 
 @dataclass(eq=False)
@@ -14,16 +16,19 @@ class Peer:
     kind: str | None = None
     lease: str | None = None
     lease_until: float = 0.0
-    command: tuple = ZERO
+    command: tuple | JointTarget = ZERO
     until: float = 0.0
+    joint_tick: int = 0  # Source tick while driving, minimum acceptable tick after a stop.
 
     def renew(self):
         self.lease = secrets.token_hex(12)
-        self.stop()
+        self.stop(0)
 
-    def stop(self):
+    def stop(self, min_tick=None):
         self.command = ZERO
         self.until = 0.0
+        if min_tick is not None:
+            self.joint_tick = min_tick
 
 
 class Seats:
@@ -58,14 +63,22 @@ class Seats:
         if peer.seat:
             peer.lease_until = now + 5.0
 
-    def commands(self):
+    def commands(self, tick):
         now = time.monotonic()
         actions = {}
+        joints = {}
         for seat, owner in self.owners.items():
             if owner is None:
                 continue
             if now > owner.lease_until:
                 self.release(owner)
-            elif now < owner.until:
+            elif now >= owner.until:
+                owner.stop()
+            elif isinstance(owner.command, JointTarget):
+                if (tick - owner.joint_tick) * DT >= JOINT_TTL_S:
+                    owner.stop()
+                else:
+                    joints[seat] = owner.command
+            else:
                 actions[seat] = owner.command
-        return actions
+        return actions, joints

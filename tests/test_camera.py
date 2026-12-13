@@ -1,10 +1,54 @@
 import asyncio
+from contextlib import asynccontextmanager, suppress
 
 import numpy as np
+import pytest
+from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus
 
-from dogcup.engine import Match, Rules
-from dogcup.runtime import frames
+from dogcup.GameController import Match, Rules
+from dogcup.runtime import frames, three
+from dogcup.runtime.room import Room
+from dogcup.runtime.server import run
+from dogcup.sdk import Pilot
 from dogcup.simulation import camera
+
+
+def test_camera_startup_blocks_early_seats_and_only_auto_can_fall_back(monkeypatch):
+    @asynccontextmanager
+    async def unavailable(address, match, lens):
+        with pytest.raises(InvalidStatus) as error:
+            async with connect(address.replace("http:", "ws:") + "ws", proxy=None):
+                pytest.fail("Joined before the front camera was ready")
+        assert error.value.response.status_code == 503
+        raise ValueError("missing browser")
+        yield
+
+    async def scenario():
+        room = Room(Rules(mode="camera"), fill=False)
+        monkeypatch.setattr(three, "offscreen", unavailable)
+        with pytest.raises(ValueError, match="missing browser"):
+            await run(room, camera_renderer="three", camera_scale=2)
+        ready = asyncio.get_running_loop().create_future()
+        server = asyncio.create_task(
+            run(room, camera_renderer="auto", camera_scale=2, ready=ready.set_result)
+        )
+        try:
+            url = await asyncio.wait_for(ready, 4)
+
+            def check():
+                with Pilot(url, "blue_1") as pilot:
+                    assert pilot.get_image().startswith(b"\xff\xd8")
+                    assert pilot.view["camera"]["renderer"] == "ray"
+                    assert pilot.view["camera"]["width"] == 320
+
+            await asyncio.to_thread(check)
+        finally:
+            server.cancel()
+            with suppress(asyncio.CancelledError):
+                await server
+
+    asyncio.run(scenario())
 
 
 def test_optimized_camera_matches_full_raycasts(monkeypatch):

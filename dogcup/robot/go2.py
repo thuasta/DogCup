@@ -21,7 +21,15 @@ SCALE = np.array(DEPLOY["actions"]["JointPositionAction"]["scale"], dtype=np.flo
 JOINTS = tuple(
     f"{leg}_{part}_joint" for leg in ("FL", "FR", "RL", "RR") for part in ("hip", "thigh", "calf")
 )
-CAMERA = {"x_m": 0.33, "z_m": 0.04, "pitch_deg": 24.0, "fovy_deg": 75.0, "width": 320, "height": 180}
+CAMERA = {
+    "x_m": 0.33,
+    "z_m": 0.04,
+    "pitch_deg": 24.0,
+    "fovy_deg": 75.0,
+    "width": 320,
+    "height": 180,
+    "renderer": "ray",
+}
 PITCH = math.radians(CAMERA["pitch_deg"])
 FOCAL = focal_length(CAMERA)
 MOUNT = (CAMERA["x_m"], 0.0, CAMERA["z_m"])

@@ -7,7 +7,7 @@ import math
 import numpy as np
 from PIL import Image
 
-from .protocol import VELOCITY_RANGES
+from dogcup.sdk import VELOCITY_RANGES
 
 LIMITS = np.asarray(VELOCITY_RANGES).T
 IMAGE_SIZE = (64, 36)

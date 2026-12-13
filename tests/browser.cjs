@@ -6,9 +6,21 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const output = 'outputs/browser';
 const { once } = require('node:events');
-const backend = spawn(process.env.PYTHON || '.venv/bin/python', ['-m', 'dogcup'], {
-  stdio: ['ignore', 'pipe', 'inherit'],
-});
+const scale = Number(process.env.CAMERA_SCALE || 1);
+const backend = spawn(
+  process.env.PYTHON || '.venv/bin/python',
+  [
+    '-m',
+    'dogcup',
+    '--camera-renderer',
+    process.env.CAMERA_RENDERER || 'ray',
+    '--camera-scale',
+    String(scale),
+  ],
+  {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  },
+);
 const errors = [];
 const evidence = {};
 let browser;
@@ -64,15 +76,19 @@ async function pageFor(url, width, height, mobile = false) {
   page.on('response', (r) => {
     if (!r.ok()) errors.push(r.url());
   });
-  page.on('websocket', (ws) =>
+  page.on('websocket', (ws) => {
+    ws.on('framesent', ({ payload }) => {
+      const command = JSON.parse(payload);
+      if (command.op === 'move') page.velocity = command.v;
+    });
     ws.on('framereceived', ({ payload }) => {
       const v = JSON.parse(payload);
       if (!v.preview && !v.error) {
         if (page.latest?.seat && !v.seat) console.log('seat released', v.phase, v.tick);
         page.latest = v;
       }
-    }),
-  );
+    });
+  });
   await page.goto(url);
   await page.waitForSelector('.primary:enabled');
   return page;
@@ -91,7 +107,7 @@ async function main() {
       : ['--enable-unsafe-swiftshader'];
   browser = await chromium.launch({ args });
   const p = await pageFor(url, 1366, 820);
-  assert.equal(await p.inputValue('#seat'), 'blue_1');
+  assert.equal(await p.inputValue('#seat :checked'), 'blue_1');
   assert.equal(await p.inputValue('[name=length]'), '9');
   await p.evaluate(() =>
     Object.defineProperty(navigator, 'clipboard', {
@@ -106,8 +122,15 @@ async function main() {
   assert.equal(await p.evaluate(() => window.copied), url.split('#')[0]);
   await p.waitForSelector('#notice[hidden]', { state: 'attached' });
   await shot(p, 'setup');
+  await p.click('#configure');
+  await p.waitForSelector('#done:enabled');
+  await shot(p, 'settings');
+  await p.click('#done');
   await play(p);
   const before = await shot(p, 'kickoff');
+  await p.click('#chase');
+  assert.equal(await p.getAttribute('#chase', 'aria-pressed'), 'true');
+  await p.click('#stop');
   await p.keyboard.down('w');
   await p.waitForTimeout(1100);
   const after = await shot(p, 'drive');
@@ -127,25 +150,40 @@ async function main() {
   assert.equal(p.latest.tick, t);
   await p.click('#pause');
   await p.click('#kickoff');
-  await p.click('[data-view=first]');
-  await p.waitForFunction(() => document.querySelector('#feed').naturalWidth === 320);
-  await shot(p, 'camera');
-  await p.click('[data-view=top]');
+  await p.selectOption('#camera', 'first');
+  await shot(p, 'first');
+  assert(await p.isHidden('#feed'));
+  assert(!('jpeg' in p.latest));
+  await p.selectOption('#camera', 'broadcast');
+  await shot(p, 'broadcast');
+  await p.selectOption('#camera', 'top');
   await shot(p, 'top');
   await p.click('#edit');
+  const revision = p.latest.revision;
+  await p.check('[value=lite]');
+  await p.uncheck('[name=radar]');
+  await p.click('#done');
+  assert(await p.isHidden('#radar'));
+  assert.equal(p.latest.revision, revision);
+  assert.notEqual(await p.textContent('time'), '03:00');
   await p.click('#leave');
-  await p.waitForSelector('#leave[hidden]', { state: 'attached' });
+  await p.waitForSelector('#lobby');
+  assert.equal(p.latest.seat, null);
+  await p.click('#watch');
   await play(p);
   assert.equal(p.latest.seat, null);
   await p.click('#edit');
-  assert.equal(await p.inputValue('#seat'), '');
-  await p.selectOption('#seat', 'blue_1');
   await p.click('[data-size="6,4"]');
   await p.fill('[name=length]', '7.5');
   await p.fill('[name=red]', '2');
   await p.uncheck('[name=fill]');
   await p.check('[value=partial]');
-  await p.waitForSelector('.primary:enabled');
+  await p.click('#done');
+  await p.click('#configure');
+  await p.fill('[name=red]', '3');
+  await p.click('#cancel');
+  assert.equal(await p.inputValue('[name=red]'), '2');
+  await p.check('#seat [value=blue_1]');
   await play(p);
   assert.equal(p.latest.rules.length, 7.5);
   assert.equal(p.latest.mode, 'partial');
@@ -153,42 +191,82 @@ async function main() {
   const player = await pageFor(url.split('#')[0], 390, 844, true);
   assert.equal(player.latest.host, false);
   assert(!('robots' in player.latest));
-  assert(await player.isDisabled('#seat option[value=blue_1]'));
-  await player.selectOption('#seat', 'red_2');
+  assert(await player.isDisabled('#seat [value=blue_1]'));
+  await player.check('#seat [value=red_2]');
   await play(player);
   await shot(player, 'mobile-play');
   assert.equal(player.latest.seat, 'red_2');
+  await player.selectOption('#camera', 'first');
+  await shot(player, 'mobile-first');
+  assert(!('jpeg' in player.latest));
   await player.close();
   await p.click('#edit');
   await p.check('[value=camera]');
   await p.fill('[name=blue]', '0');
   await p.fill('[name=red]', '1');
-  await p.waitForSelector('.primary:enabled');
+  await p.click('#done');
   await play(p);
-  await p.waitForFunction(() => document.querySelector('#feed').naturalWidth === 320);
+  await p.waitForFunction((s) => document.querySelector('#feed').naturalWidth === 320 * s, scale);
+  assert.equal(p.latest.camera.height, 180 * scale);
+  await shot(p, 'camera');
+  assert((await p.isHidden('#views')) && (await p.isHidden('#radar')) && (await p.isHidden('#pitch')));
   assert(!('ball' in p.latest || 'robots' in p.latest));
   assert.equal(p.latest.seat, 'red_1');
   await p.close();
   const phone = await pageFor(url, 390, 844, true);
+  await phone.click('#configure');
   await phone.check('[value=full]');
   await phone.click('[data-size="9,6"]');
   await phone.fill('[name=blue]', '1');
   await phone.check('[name=fill]');
-  await phone.waitForSelector('.primary:enabled');
-  await phone.selectOption('#seat', 'blue_1');
   await phone.locator('.scroll').evaluate((el) => (el.scrollTop = 0));
+  await phone.waitForSelector('#done:enabled');
+  await shot(phone, 'mobile-settings');
+  await phone.click('#done');
+  await phone.check('#seat [value=blue_1]');
   await shot(phone, 'mobile-setup');
   await play(phone);
   const box = await phone.locator('#stick').boundingBox();
   await phone.mouse.move(box.x + 56, box.y + 12);
   await phone.mouse.down();
   await phone.waitForTimeout(900);
-  await phone.mouse.up();
+  assert(phone.velocity[0] > 1);
   evidence.mobileTravel = phone.latest.self.position_m[0];
   assert(evidence.mobileTravel > 0.05);
+  await phone.keyboard.press('Space');
+  await phone.mouse.move(box.x + 57, box.y + 12);
+  await phone.waitForTimeout(200);
+  assert.deepEqual(phone.velocity, [0, 0, 0]);
+  await phone.mouse.up();
   await phone.click('#edit');
   await phone.setViewportSize({ width: 844, height: 390 });
   await shot(phone, 'landscape');
+  await phone.click('#cancel');
+  await phone.click('#leave');
+  await phone.waitForSelector('#lobby');
+  await shot(phone, 'landscape-setup');
+  await phone.setViewportSize({ width: 1366, height: 820 });
+  await phone.click('#configure');
+  await phone.click('[data-size="22,14"]');
+  await phone.fill('[name=blue]', '11');
+  await phone.fill('[name=red]', '11');
+  await phone.fill('[name=seconds]', '2');
+  await phone.uncheck('[name=fill]');
+  await phone.check('[value=high]');
+  await phone.waitForSelector('#done:enabled');
+  await shot(phone, 'eleven-preview');
+  await phone.click('#done');
+  assert.equal(await phone.locator('#seat input').count(), 22);
+  await phone.click('#watch');
+  await play(phone);
+  assert.equal(Object.keys(phone.latest.robots).length, 22);
+  await shot(phone, 'eleven');
+  await phone.waitForFunction(() => document.querySelector('#phase').textContent === '终场');
+  assert.equal(await phone.textContent('time'), '00:00');
+  const ended = phone.latest.revision;
+  await phone.click('#kickoff');
+  await phone.waitForFunction(() => document.querySelector('#phase').textContent === '进行中');
+  assert(phone.latest.revision > ended && phone.latest.elapsed < 2);
   assert.deepEqual(errors, []);
   fs.writeFileSync(`${output}/browser.json`, JSON.stringify(evidence, null, 2) + '\n');
 }

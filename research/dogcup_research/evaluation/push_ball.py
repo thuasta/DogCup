@@ -2,8 +2,7 @@
 
 import math
 
-from dogcup.engine import Match, Rules, observe
-from dogcup.engine.observation import proprio
+from dogcup.GameController import Match, Rules, observe, proprio
 from dogcup.robot.go2 import DT, velocity
 from dogcup.sdk import Player
 from dogcup.sdk.protocol import COMMAND_TTL_S, ZERO

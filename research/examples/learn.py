@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 from dogcup.sdk import Pilot
-from dogcup.sdk.features import decode_velocity, encode
+from dogcup_research.features import decode_velocity, encode
 
 
 def actor(dim):
@@ -20,7 +20,7 @@ def train(args):
     from unilab.base.contracts.probe import probe_env_contract
     from unilab.rl.adapters.rsl_rl.vec_env import RslRlVecEnvAdapter
 
-    from dogcup.integrations.unilab import make_env
+    from dogcup_research.integrations.unilab import make_env
 
     options = {"task": args.task, "mode": args.mode, "seed": args.seed, "seconds": 6}
     probe = probe_env_contract(make_env, options)

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from dogcup.engine import Match, Rules, observe
+from dogcup.GameController import Match, Rules, observe
 from dogcup.robot.go2 import ASSETS, LIMITS
 from dogcup.robot.manifest import load_release_manifest
 from dogcup.sdk import VELOCITY_RANGES
@@ -55,7 +55,7 @@ def test_decisions_and_clock():
     m.play()
     m.scene.place_ball((3.63, 0, 0.11))
     call = m.step()
-    assert call.kind == "goal" and m.engine.score == (1, 0)
+    assert call.kind == "goal" and m.state.score == (1, 0)
     m.resume_after(call)
     assert m.scene.ball_position()[0] == 0
     m.scene.place_ball((0, 2.2, 0.11))
@@ -68,9 +68,9 @@ def test_decisions_and_clock():
     m.kickoff()
     for _ in range(49):
         m.step()
-    assert m.phase == "finished" and m.ticks == 50 and m.engine.score == (1, 0)
+    assert m.phase == "finished" and m.ticks == 50 and m.state.score == (1, 0)
     m.reset()
-    assert m.phase == "set" and m.ticks == 0 and m.engine.score == (0, 0)
+    assert m.phase == "set" and m.ticks == 0 and m.state.score == (0, 0)
 
 
 def test_visibility():

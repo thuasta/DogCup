@@ -5,8 +5,9 @@ from functools import lru_cache
 import numpy as np
 import onnxruntime as ort
 
+from .gait import Gait, Velocity
 from .go2 import ASSETS, DEFAULT, SCALE
-from .state import JointTarget
+from .state import GaitState, JointTarget
 
 
 @lru_cache(maxsize=4)
@@ -21,17 +22,17 @@ def network(path):
     return session, inp.name
 
 
-class Walk:
+class Walk(Gait):
     """Share only the immutable network. Each seat owns its own recurrent input."""
 
     def __init__(self, path=ASSETS / "policy.onnx"):
         self.session, self.input = network(path)
         self.last = np.zeros(12, dtype=np.float32)
 
-    def reset(self):
+    def reset(self) -> None:
         self.last.fill(0)
 
-    def target(self, state, command):
+    def step(self, state: GaitState, command: Velocity) -> JointTarget:
         frame = np.concatenate(
             (
                 state.base_ang_vel,

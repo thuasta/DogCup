@@ -1,9 +1,9 @@
 import subprocess
 import sys
 
-from dogcup.engine import Match, Rules, observe
-from dogcup.players import Striker
+from dogcup.GameController import Match, Rules, observe
 from dogcup.sdk import focal_length
+from dogcup.sdk.example import Striker
 
 
 def test_player_imports_are_isolated():
@@ -15,10 +15,12 @@ def test_player_imports_are_isolated():
 import sys
 from dogcup.sdk import Pilot, Player
 assert not {"numpy", "PIL"} & sys.modules.keys()
-from dogcup.players import Striker
-from dogcup.sdk.features import encode, decode_velocity
+from dogcup.sdk.example import Striker
+from dogcup.sdk.gait import gait_state, run_gait
+from dogcup.robot import Gait, GaitState, JointTarget
+assert "dogcup_research" not in sys.modules
 assert not {"mujoco", "onnxruntime", "torch", "gymnasium", "unilab", "yaml"} & sys.modules.keys()
-assert not {"dogcup.engine", "dogcup.simulation", "dogcup.runtime"} & sys.modules.keys()
+assert not {"dogcup.GameController", "dogcup.simulation", "dogcup.runtime"} & sys.modules.keys()
 """,
         ],
         check=True,

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import mujoco as mj
 
+from dogcup.robot.go2 import CAMERA
 from dogcup.simulation.camera import camera_id, jpeg, rgb
 
 
@@ -29,6 +30,12 @@ class Cameras:
         self.slots = asyncio.Semaphore(3)
         self.latest = {}
         self.pending = {}
+        self.capture = None
+        self.lens = CAMERA.copy()
+        self.error = None
+
+    async def drain(self):
+        await asyncio.gather(*self.pending.values(), return_exceptions=True)
 
     def clear(self, seat=None):
         # A running native call cannot be cancelled. Keep its slot until it exits,
@@ -54,15 +61,21 @@ class Cameras:
                     return
                 # Snapshot after acquiring a worker, never at queue entry.
                 tick, start = match.ticks, time.monotonic()
-                encoded = await asyncio.to_thread(
-                    _render,
-                    match.scene.model,
-                    match.scene.data.qpos.copy(),
-                    camera_id(match, seat),
-                    match.rules.field,
-                )
+                if self.capture:
+                    encoded = await self.capture(match, seat)
+                else:
+                    encoded = await asyncio.to_thread(
+                        _render,
+                        match.scene.model,
+                        match.scene.data.qpos.copy(),
+                        camera_id(match, seat),
+                        match.rules.field,
+                    )
                 if self.pending.get(seat) is job:
                     self.latest[seat] = Frame(tick, encoded, time.monotonic() - start)
+        except (RuntimeError, OSError, ValueError) as exc:
+            if self.pending.get(seat) is job:
+                self.error = exc
         finally:
             if self.pending.get(seat) is job:
                 del self.pending[seat]

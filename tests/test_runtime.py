@@ -5,7 +5,7 @@ from contextlib import suppress
 import numpy as np
 import pytest
 
-from dogcup.engine import Rules
+from dogcup.GameController import Rules
 from dogcup.runtime.room import Room
 from dogcup.runtime.seats import Peer
 from dogcup.runtime.server import run

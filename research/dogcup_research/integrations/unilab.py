@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from unilab.base.torch_env import TorchEnvState
 
-from dogcup.learning import SkillEnv
+from dogcup_research.learning import SkillEnv
 
 
 class VectorSkills:

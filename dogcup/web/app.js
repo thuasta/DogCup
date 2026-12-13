@@ -1,4 +1,5 @@
 import { field } from './field.js';
+import { radar, chase } from './radar.js';
 
 const $ = (q) => document.querySelector(q),
   all = (q) => [...document.querySelectorAll(q)];
@@ -8,11 +9,13 @@ const form = $('#setup'),
   image = $('#feed');
 const button = $('.primary'),
   seat = $('#seat'),
+  settings = $('#settings'),
   error = $('[role=alert]'),
   notice = $('#notice');
 const label = (s) => (s ? `${s.startsWith('blue') ? '蓝' : '红'} ${s.split('_')[1]}` : '观赛');
 const kinds = { example: '示例 SDK', sdk: 'SDK', human: '玩家', open: '空位' };
 const phases = { set: '待开球', play: '进行中', paused: '已暂停', finished: '终场' };
+const modes = { full: '全状态', partial: '部分观测', camera: '摄像头' };
 const fields = ['length', 'width', 'blue', 'red', 'seconds'];
 const inputs = Object.fromEntries(
   [...fields, 'mode', 'fill'].map((name) => [name, form.elements.namedItem(name)]),
@@ -37,7 +40,12 @@ let arena,
   socket,
   state,
   view = 'follow',
+  selected = '',
+  fromMatch = false,
+  chasing = false,
+  touch = matchMedia('(pointer: coarse)').matches,
   stick = [0, 0],
+  stickPointer = null,
   dirty = false,
   preview = null,
   busy = false;
@@ -89,6 +97,8 @@ async function connect() {
   socket.onclose = () => {
     pending.splice(0).forEach((p) => p.reject(new Error('球场已断开')));
     state = null;
+    $('#signal').textContent = '连接中';
+    $('#signal').classList.remove('online');
     first = true;
     resetInput();
     button.disabled = true;
@@ -103,41 +113,62 @@ function formRules() {
   for (const name of fields) rules[name] = inputs[name].valueAsNumber;
   return rules;
 }
-function renderSeats(roster, preferred) {
-  const selected = preferred ?? seat.value;
-  const names = Object.keys(roster);
-  seat.replaceChildren();
-  for (const k of names) {
-    const available = !['sdk', 'human'].includes(roster[k]) || state.seat === k || dirty;
-    const option = new Option(`${label(k)}  ·  ${state.seat === k ? '我' : kinds[roster[k]]}`, k);
-    option.disabled = !available;
-    seat.add(option);
-  }
-  seat.add(new Option((dirty ? inputs.mode.value : state.mode) === 'full' ? '观赛' : '不入席', ''));
-  const available = [...seat.options].filter((x) => !x.disabled);
-  seat.value = available.find((x) => x.value === selected)?.value ?? available[0].value;
-  $('#rosterCount').textContent = `${names.length} 台 Go2`;
-  $('#roster').replaceChildren(
-    ...names.map((k) => {
-      const item = document.createElement('span'),
-        tag = document.createElement('b');
-      tag.className = k.split('_')[0];
-      tag.textContent = label(k);
-      item.append(tag, document.createTextNode(k === state.seat && !dirty ? '我' : kinds[roster[k]]));
-      return item;
-    }),
+function previewRoster() {
+  return Object.fromEntries(
+    Object.keys(preview.robots).map((k) => [k, inputs.fill.checked ? 'example' : 'open']),
   );
+}
+function renderSeats(roster, preferred) {
+  const names = Object.keys(roster);
+  const available = names.filter(
+    (k) => dirty || !['sdk', 'human'].includes(roster[k]) || state.seat === k,
+  );
+  const choice = preferred ?? selected;
+  selected = available.includes(choice) || choice === '' ? choice : (available[0] ?? '');
+  seat.replaceChildren();
+  for (const team of ['blue', 'red']) {
+    const members = names.filter((k) => k.startsWith(team));
+    if (!members.length) continue;
+    const row = document.createElement('div');
+    row.className = team;
+    row.style.setProperty('--columns', Math.min(5, members.length));
+    const name = document.createElement('b');
+    name.textContent = team === 'blue' ? '蓝方' : '红方';
+    row.append(name);
+    for (const k of members) {
+      const item = document.createElement('label'),
+        input = document.createElement('input'),
+        number = document.createElement('span');
+      const mine = k === state.seat && !dirty;
+      item.title = `${label(k)} · ${mine ? '我' : kinds[roster[k]]}`;
+      item.dataset.kind = mine
+        ? '我'
+        : { example: 'AI', sdk: 'SDK', human: '玩家', open: '' }[roster[k]];
+      Object.assign(input, {
+        name: 'seat',
+        type: 'radio',
+        value: k,
+        checked: k === selected,
+        disabled: !available.includes(k),
+      });
+      input.setAttribute('aria-label', item.title);
+      number.textContent = k.split('_')[1];
+      item.append(input, number);
+      row.append(item);
+    }
+    seat.append(row);
+  }
 }
 function fillForm(initial = false) {
   clearTimeout(previewTimer);
   dirty = false;
+  serial++;
   preview = null;
   error.hidden = true;
   for (const k of fields) inputs[k].value = state.rules[k];
   inputs.mode.value = state.mode;
   inputs.fill.checked = state.fill;
-  const preferPlayer = initial && (!state.host || state.phase === 'set' || state.mode !== 'full');
-  renderSeats(state.roster, state.seat || (preferPlayer ? Object.keys(state.roster)[0] : ''));
+  renderSeats(state.roster, state.seat || (initial ? Object.keys(state.roster)[0] : ''));
   syncFields();
 }
 function syncFields() {
@@ -148,35 +179,32 @@ function syncFields() {
   );
 }
 let serial = 0;
-function edited() {
+function edited(change = true) {
   const id = ++serial;
-  dirty = true;
+  if (change) dirty = true;
   preview = null;
   error.hidden = true;
   syncFields();
   clearTimeout(previewTimer);
   if (!form.checkValidity()) {
-    button.disabled = true;
+    $('#done').disabled = true;
     return;
   }
-  button.disabled = true;
+  $('#done').disabled = true;
   previewTimer = setTimeout(async () => {
     try {
       const sample = await send('preview', { rules: formRules() });
-      if (id !== serial || !dirty) return;
+      if (id !== serial || settings.hidden) return;
       preview = sample;
-      renderSeats(
-        Object.fromEntries(
-          Object.keys(sample.robots).map((k) => [k, inputs.fill.checked ? 'example' : 'open']),
-        ),
-      );
+      if (dirty) renderSeats(previewRoster());
+      $('#done').disabled = false;
       render();
     } catch (err) {
-      if (dirty && id === serial) report(err);
+      if (id === serial) report(err);
     }
   }, 110);
 }
-$('#configuration').addEventListener('input', edited);
+$('#configuration').addEventListener('input', () => edited());
 all('[data-size]').forEach(
   (b) =>
     (b.onclick = () => {
@@ -184,7 +212,10 @@ all('[data-size]').forEach(
       edited();
     }),
 );
-seat.onchange = () => render();
+seat.onchange = (e) => {
+  selected = e.target.value;
+  render();
+};
 function receive(packet) {
   const changed = state && JSON.stringify(packet.rules) !== JSON.stringify(state.rules);
   const lost = state?.seat && !packet.seat;
@@ -196,9 +227,13 @@ function receive(packet) {
   state = packet;
   if (first || changed || lost) {
     first = false;
-    fillForm(!lost);
+    fillForm(true);
     panel.hidden = false;
+    $('#lobby').hidden = false;
+    settings.hidden = true;
     $('#configuration').hidden = !state.host;
+    $('#signal').textContent = state.host ? '主场在线' : '球场在线';
+    $('#signal').classList.add('online');
     $('#loading').hidden = true;
   }
   const roster = JSON.stringify([packet.roster, packet.seat]);
@@ -210,6 +245,7 @@ function receive(packet) {
   if (event && event !== lastEvent)
     toast(packet.event.kind === 'goal' ? `${packet.event.team === 0 ? '蓝队' : '红队'}进球` : '出界');
   lastEvent = event;
+  if (!packet.ball) chasing = false;
   render();
 }
 function render() {
@@ -219,10 +255,10 @@ function render() {
     playing = phase === 'play',
     ended = phase === 'finished';
   const editing = !panel.hidden;
-  const target = editing && (preview || (lobby && mode === 'full')) ? seat.value : state.seat;
-  const current = preview || state;
-  const firstPerson = !preview && state.seat && (mode === 'camera' || view === 'first');
-  const noView = !preview && !state.seat && mode !== 'full';
+  const current = !settings.hidden && preview ? preview : state;
+  const target = editing ? selected : state.seat;
+  const firstPerson = !editing && state.seat && mode === 'camera';
+  const noView = !editing && !state.seat && mode !== 'full';
   canvas.hidden = !!firstPerson || noView;
   image.hidden = !firstPerson;
   const waiting = noView || (firstPerson && !current.jpeg);
@@ -232,42 +268,71 @@ function render() {
     lastImage = current.jpeg;
     image.src = 'data:image/jpeg;base64,' + lastImage;
   }
-  if (!canvas.hidden) arena.set(current, view, target, !!preview);
+  if (!canvas.hidden)
+    arena.set(current, editing ? (current.preview ? 'broadcast' : 'menu') : view, target);
+  $('#match').hidden = $('#bar').hidden = $('#hud').hidden = editing;
   $('#blueScore').textContent = score[0];
   $('#redScore').textContent = score[1];
-  const left = Math.max(
-    0,
-    Math.ceil((preview?.rules.seconds ?? rules.seconds) - (preview ? 0 : elapsed)),
-  );
+  const left = Math.max(0, Math.ceil(rules.seconds - elapsed));
   $('time').textContent =
     `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
-  $('#phase').textContent = preview ? '预览' : phases[phase];
+  $('#phase').textContent = phases[phase];
   $('#who').textContent = target ? `${label(target)} · Go2` : '观赛';
-  $('#dot').style.background = target?.startsWith('red') ? 'var(--red)' : 'var(--blue)';
   $('#readout').textContent =
     !editing && state.self
       ? `${Math.hypot(...state.self.velocity_mps).toFixed(2)} m/s`
       : `${current.rules.length} × ${current.rules.width} m`;
-  $('#clockTools').hidden = editing;
-  $('#close').hidden = lobby && !state.seat && mode !== 'full';
+  const draft = dirty ? formRules() : rules;
+  $('#teams').textContent = `${draft.blue} VS ${draft.red}`;
+  $('#summary').textContent =
+    `${draft.length} × ${draft.width} m · ${modes[draft.mode]} · ${dirty ? '新局' : phases[phase]}`;
+  const spectator = draft.mode === 'full' ? '全场观战' : '不入席';
+  $('#selection').textContent = selected
+    ? `${label(selected)} 号 · ${dirty ? (inputs.fill.checked ? kinds.example : kinds.open) : kinds[state.roster[selected]]}`
+    : spectator;
+  $('#watch span').textContent = spectator;
+  $('#watch').hidden = !host && draft.mode !== 'full';
+  $('#watch').setAttribute('aria-pressed', String(!selected));
   $('#copy').hidden = !host;
   $('#pause').hidden = !host || ended || lobby;
-  $('#kickoff').hidden = !host || ended || lobby;
+  $('#kickoff').hidden = !host || lobby;
+  $('#kickoff').title = ended ? '再来一局' : '重新开球';
+  $('#kickoff').setAttribute('aria-label', $('#kickoff').title);
   const pauseName = playing ? '暂停比赛' : '继续比赛';
   $('#pause').title = pauseName;
   icon($('#pause i'), playing ? 'pause' : 'play');
-  $('#edit').hidden = editing;
-  $('#touch').hidden = editing || !state.seat || !playing;
-  $('#identity').hidden = noView;
-  $('#views').hidden = noView;
-  all('[data-view]').forEach((b) => {
-    b.hidden =
-      (mode === 'camera' && !preview) || (b.dataset.view === 'first' && (!state.seat || editing));
-    b.classList.toggle('active', view === b.dataset.view);
-  });
-  $('h1').textContent = host ? (lobby ? '开一场比赛' : ended ? '比赛结束' : '比赛设置') : '加入比赛';
+  $('#touch').hidden = editing || !touch || !state.seat || !playing;
+  $('#joystick').hidden = $('#actions').hidden = !state.seat;
+  $('#joystick').setAttribute('aria-pressed', String(touch));
+  $('#views').hidden = noView || mode === 'camera';
+  $('#camera').value = view;
+  for (const option of $('#camera').options)
+    option.disabled =
+      (!state.seat && ['follow', 'first'].includes(option.value)) ||
+      (option.value === 'first' && !state.camera);
+  $('#sight span').textContent = noView ? '未入席' : modes[mode];
+  $('#radar').hidden = editing || !form.elements.radar.checked || !$('#touch').hidden || !state.robots;
+  if (!$('#radar').hidden) radar($('#radar'), state);
+  $('#performance').hidden = !form.elements.metrics.checked || noView;
+  if (firstPerson)
+    $('#performance').textContent = state.jpeg
+      ? `${state.camera.renderer ?? 'ray'} · 帧龄 ${Math.round(state.image_age_s * 1000)} ms`
+      : '';
+  $('#chase').hidden = mode === 'camera';
+  $('#chase').disabled = !playing || !state.ball;
+  $('#chase').setAttribute('aria-pressed', String(chasing));
+  $('#stop').disabled = !playing;
+  $('#order').textContent = !playing
+    ? phases[phase]
+    : chasing
+      ? '正在追球'
+      : state.self?.posture === 'unstable'
+        ? '姿态不稳'
+        : '手动控制';
   $('.primary span').textContent = !host
-    ? '加入比赛'
+    ? selected
+      ? '加入比赛'
+      : spectator
     : dirty || ended
       ? '开新局'
       : lobby
@@ -275,9 +340,7 @@ function render() {
         : playing
           ? '返回比赛'
           : '继续比赛';
-  button.disabled = busy || (dirty && !preview);
-  $('#join').hidden = dirty || !host || ended || lobby || !seat.value || state.seat === seat.value;
-  $('#leave').hidden = dirty || !state.seat;
+  button.disabled = busy || (dirty && !preview) || (!host && !selected && mode !== 'full');
 }
 async function act(fn) {
   if (busy) return;
@@ -301,14 +364,18 @@ async function switchSeat(desired) {
 function collapse() {
   fillForm();
   panel.hidden = true;
-  view = state.seat ? 'follow' : 'top';
+  view = state.seat ? 'follow' : 'broadcast';
   resetInput();
   render();
 }
 form.onsubmit = (e) => {
   e.preventDefault();
+  if (!settings.hidden) {
+    $('#done').click();
+    return;
+  }
   act(async () => {
-    const desired = seat.value || null;
+    const desired = selected || null;
     if (dirty) {
       await send('new', { rules: formRules(), fill: inputs.fill.checked, seat: desired, play: true });
     } else {
@@ -319,16 +386,17 @@ form.onsubmit = (e) => {
     collapse();
   });
 };
-$('#join').onclick = () =>
-  act(async () => {
-    await switchSeat(seat.value);
-    if (state.phase !== 'set') collapse();
-  });
+$('#watch').onclick = () => {
+  selected = '';
+  for (const input of seat.querySelectorAll('input')) input.checked = false;
+  render();
+};
 $('#leave').onclick = () =>
   act(async () => {
-    await send('leave');
-    fillForm();
-    seat.value = '';
+    resetInput();
+    if (state.seat) await send('leave');
+    panel.hidden = false;
+    fillForm(true);
   });
 $('#copy').onclick = async () => {
   try {
@@ -338,15 +406,67 @@ $('#copy').onclick = async () => {
     toast(`${location.origin}/`);
   }
 };
-$('#edit').onclick = () => {
-  stop();
+let display = { quality: 'auto', radar: true, metrics: false };
+let previousDraft;
+function openSettings() {
+  if (!state || busy) return;
+  fromMatch = panel.hidden;
+  if (fromMatch) {
+    stop();
+    fillForm();
+  }
+  previousDraft = { selected, preview, fill: inputs.fill.checked };
   panel.hidden = false;
-  fillForm();
+  $('#lobby').hidden = true;
+  settings.hidden = false;
+  $('#done').disabled = false;
+  if (state.host) edited(false);
   render();
+}
+function closeSettings() {
+  clearTimeout(previewTimer);
+  serial++;
+  if (!dirty) preview = null;
+  error.hidden = true;
+  settings.hidden = true;
+  $('#lobby').hidden = false;
+  panel.hidden = fromMatch && !dirty;
+  render();
+}
+$('#configure').onclick = $('#customize').onclick = $('#edit').onclick = openSettings;
+$('#cancel').onclick = () => {
+  if (settings.hidden || !state) return;
+  fillForm();
+  if (previousDraft.preview) {
+    dirty = true;
+    preview = previousDraft.preview;
+    for (const k of fields) inputs[k].value = preview.rules[k];
+    inputs.mode.value = preview.rules.mode;
+    inputs.fill.checked = previousDraft.fill;
+    syncFields();
+    renderSeats(previewRoster(), previousDraft.selected);
+  } else if (!fromMatch) renderSeats(state.roster, previousDraft.selected);
+  for (const name of ['radar', 'metrics']) form.elements[name].checked = display[name];
+  form.elements.quality.value = display.quality;
+  closeSettings();
 };
-$('#close').onclick = collapse;
+$('#done').onclick = () => {
+  if (!form.reportValidity()) return;
+  display = {
+    quality: form.elements.quality.value,
+    radar: form.elements.radar.checked,
+    metrics: form.elements.metrics.checked,
+  };
+  arena.quality(display.quality);
+  closeSettings();
+};
 $('#pause').onclick = () => act(() => send(state.phase === 'play' ? 'pause' : 'play'));
-$('#kickoff').onclick = () => act(() => send('kickoff'));
+$('#kickoff').onclick = () =>
+  act(async () => {
+    if (state.phase !== 'finished') return send('kickoff');
+    await send('reset');
+    await send('play');
+  });
 $('#fullscreen').onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -355,25 +475,47 @@ $('#fullscreen').onclick = async () => {
     toast('当前浏览器不支持全屏');
   }
 };
-all('[data-view]').forEach(
-  (b) =>
-    (b.onclick = () => {
-      view = b.dataset.view;
-      arena.recenter();
-      render();
-    }),
-);
+$('#camera').onchange = (e) => {
+  view = e.target.value;
+  render();
+};
+$('#near').onclick = () => arena.magnify(1.16);
+$('#far').onclick = () => arena.magnify(1 / 1.16);
+$('#joystick').onclick = () => {
+  stop();
+  touch = !touch;
+  render();
+};
+$('#stop').onclick = stop;
+$('#chase').onclick = () => {
+  if (chasing) stop();
+  else {
+    resetInput();
+    chasing = true;
+  }
+  render();
+};
 
-function resetInput() {
-  keys.clear();
+function releaseStick() {
+  const pad = $('#stick');
+  if (stickPointer !== null && pad.hasPointerCapture(stickPointer))
+    pad.releasePointerCapture(stickPointer);
+  stickPointer = null;
   stick = [0, 0];
   $('#stick span').style.transform = '';
+}
+function resetInput() {
+  chasing = false;
+  keys.clear();
+  releaseStick();
 }
 function stop() {
   resetInput();
   if (state?.seat) send('stop').catch(report);
 }
 addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && !settings.hidden) $('#cancel').click();
+  if (e.target.tagName === 'SELECT' && e.code.startsWith('Arrow')) return;
   if (!panel.hidden || !state?.seat || !pressed.has(e.code)) return;
   e.preventDefault();
   if (e.repeat || state.phase !== 'play') return;
@@ -381,6 +523,7 @@ addEventListener('keydown', (e) => {
     stop();
     return;
   }
+  chasing = false;
   keys.add(e.code);
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -389,6 +532,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) stop();
 });
 function pointer(e) {
+  chasing = false;
   const box = $('#stick').getBoundingClientRect();
   const x = e.clientX - box.left - box.width / 2,
     y = e.clientY - box.top - box.height / 2;
@@ -397,24 +541,27 @@ function pointer(e) {
   $('#stick span').style.transform = `translate(${(x / d) * 32}px,${(y / d) * 32}px)`;
 }
 $('#stick').onpointerdown = (e) => {
+  if (stickPointer !== null) return;
+  stickPointer = e.pointerId;
   e.currentTarget.setPointerCapture(e.pointerId);
   pointer(e);
 };
 $('#stick').onpointermove = (e) => {
-  if (e.currentTarget.hasPointerCapture(e.pointerId)) pointer(e);
+  if (e.pointerId === stickPointer && e.currentTarget.hasPointerCapture(e.pointerId)) pointer(e);
 };
-$('#stick').onlostpointercapture = () => {
-  stick = [0, 0];
-  $('#stick span').style.transform = '';
+$('#stick').onlostpointercapture = (e) => {
+  if (e.pointerId === stickPointer) releaseStick();
 };
 all('[data-key]').forEach((b) => {
   b.onpointerdown = (e) => {
+    chasing = false;
     b.setPointerCapture(e.pointerId);
     keys.add(b.dataset.key);
   };
   b.onlostpointercapture = () => keys.delete(b.dataset.key);
 });
 function velocity() {
+  if (chasing && state.ball) return chase(state);
   const held = (...codes) => Number(codes.some((code) => keys.has(code)));
   const clamp = (x) => Math.max(-1, Math.min(1, x));
   const x = clamp(held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown') + stick[0]);
@@ -434,7 +581,6 @@ async function poll() {
       revision: state.revision,
       lease: state.lease,
       v: moving ? velocity() : undefined,
-      image: view === 'first',
     });
   } catch (err) {
     if (state) await send('observe').catch(report);
@@ -443,10 +589,16 @@ async function poll() {
   }
 }
 try {
-  arena = await field(canvas);
+  arena = await field(canvas, {
+    onStats({ fps, p95, width, height, calls }) {
+      $('#performance').textContent =
+        `${fps} FPS · P95 ${p95.toFixed(1)} ms · ${width}×${height} · ${calls} calls`;
+    },
+  });
   connect();
   setInterval(poll, 33);
 } catch (err) {
   $('#loading').textContent = `球场加载失败：${err.message}`;
+  report(new Error($('#loading').textContent));
   console.error(err);
 }

@@ -5,6 +5,8 @@ __pycache__/
 .ruff_cache/
 /build/
 /dist/
+/research/build/
+/research/dist/
 .run/
 /outputs/
 MUJOCO_LOG.TXT

@@ -21,7 +21,7 @@ def _ready(gait):
     policy = Walk(gait)
     plant = scene.plants["blue_1"]
     for _ in range(round(4 / DT)):
-        scene.targets[0] = policy.target(plant.read_proprio(), ZERO).q_des
+        scene.targets[0] = policy.step(plant.read_proprio(), ZERO).q_des
         scene.integrate()
     if plant.base_height() < 0.24 or plant.read_proprio().upright_cos < 0.85:
         raise ValueError("Go2 gait failed the standing check")
@@ -33,7 +33,7 @@ class Match:
         rules = self.rules = rules or Rules()
         self.scene = Go2Scene(rules)
         self.plants = self.scene.plants
-        self.engine = MatchState(rules.seconds)
+        self.state = MatchState(rules.seconds)
         self.referee = AutoReferee(rules.field, team_of=lambda k: int(k.startswith("red")), margin_m=0)
         self.tracker = TouchTracker(self.scene)
         self.ball_id = self.scene.model.geom("ball_geom").id
@@ -43,7 +43,7 @@ class Match:
         self.reset()
 
     def reset(self, *, start=False):
-        self.engine.reset()
+        self.state.reset()
         self.ticks = 0
         self.events = []
         self.touches = dict.fromkeys(self.plants, 0)
@@ -61,20 +61,21 @@ class Match:
         self.contact = set()
         self.fallen = dict.fromkeys(self.plants, 0)
         self.last_velocity = dict.fromkeys(self.plants, ZERO)
+        self._joint_control = set()
 
     @property
     def phase(self):
-        return self.engine.phase
+        return self.state.phase
 
     def play(self):
-        self.engine.play()
+        self.state.play()
 
     def pause(self):
-        self.engine.pause()
+        self.state.pause()
         self.last_velocity = dict.fromkeys(self.plants, ZERO)
 
     def kickoff(self):
-        self.engine.restart()
+        self.state.restart()
         self.respawn()
 
     def _contact(self):
@@ -90,20 +91,25 @@ class Match:
         self.contact = touching
 
     def step(self, commands=None, *, joint_targets=None):
-        """One control frame. Missing actions always mean zero. Joint actions are offline only."""
+        """One control frame. Each seat uses either velocity or a joint target."""
         if self.phase != "play":
             return None
         commands = commands or {}
         joint_targets = joint_targets or {}
         if (commands.keys() | joint_targets.keys()) - self.plants.keys():
             raise KeyError("unknown seat")
+        if commands.keys() & joint_targets.keys():
+            raise ValueError("Cannot combine joint and velocity commands for one seat")
         self.last_velocity = {k: velocity(commands[k]) if k in commands else ZERO for k in self.plants}
         for i, (seat, plant) in enumerate(self.plants.items()):
             if seat in joint_targets:
                 output = joint_targets[seat]
             else:
-                output = self.gaits[seat].target(plant.read_proprio(), self.last_velocity[seat])
+                if seat in self._joint_control:
+                    self.gaits[seat].reset()
+                output = self.gaits[seat].step(plant.read_proprio(), self.last_velocity[seat])
             self.scene.targets[i] = output.q_des
+        self._joint_control = set(joint_targets)
         self.scene.integrate(self._contact)
         self.ticks += 1
         call = self.referee.update(
@@ -114,7 +120,7 @@ class Match:
                 dict(**call.to_payload(), last_touch=self.tracker.last, touches=self.touches.copy())
             )
         # Leave the crossing state intact for the caller's reward and replay.
-        self.engine.advance(self.ticks * DT, call)
+        self.state.advance(self.ticks * DT, call)
         if self.phase == "finished":
             self.last_velocity = dict.fromkeys(self.plants, ZERO)
         return call
@@ -157,8 +163,8 @@ class Match:
         last = self.events[-1] if self.events else None
         return {
             "phase": self.phase,
-            "score": self.engine.score,
-            "elapsed": self.engine.clock_s,
-            "generation": self.engine.generation,
+            "score": self.state.score,
+            "elapsed": self.state.clock_s,
+            "generation": self.state.generation,
             "event": {k: last[k] for k in ("kind", "team", "sim_time_s")} if last else None,
         }

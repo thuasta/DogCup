@@ -6,10 +6,10 @@ from collections import deque
 import gymnasium as gym
 import numpy as np
 
-from dogcup.engine import Match, Rules, observe
+from dogcup.GameController import Match, Rules, observe
 from dogcup.robot.go2 import DEFAULT, DT, SCALE
 from dogcup.robot.state import JointTarget
-from dogcup.sdk.features import IMAGE_SIZE, decode_velocity, encode
+from dogcup_research.features import IMAGE_SIZE, decode_velocity, encode
 
 SEAT = "blue_1"
 
@@ -110,7 +110,7 @@ class SkillEnv(gym.Env):
             elif self.task == "push":
                 success = touched and ball_x - self.initial_x >= 0.30
             else:
-                success = touched and m.engine.score[0] > 0
+                success = touched and m.state.score[0] > 0
             failed = fallen or bool(call and (call.kind != "goal" or call.team != 0))
             success = bool(success and not failed)
             terminated = bool(success or failed or call)

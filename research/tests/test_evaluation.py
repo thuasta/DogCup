@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
 
-from dogcup.evaluation import PushBallTrial
 from dogcup.sdk import Player
 from dogcup.sdk.protocol import ZERO
+from dogcup_research.evaluation import PushBallTrial
 
 
 def test_ball_cannot_start_in_contact_with_a_rear_leg():

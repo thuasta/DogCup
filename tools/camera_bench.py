@@ -63,11 +63,16 @@ def main():
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--poll-hz", type=int, default=50)
     parser.add_argument("--clients", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--camera-renderer", choices=("ray", "three"), default="ray")
+    parser.add_argument("--camera-scale", type=int, default=1)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.seconds < 1 or args.poll_hz < 1:
         parser.error("seconds and poll-hz must be positive")
     command = [sys.executable, "-m", "dogcup", "--empty", "--mode", "camera", "--play"]
+    command.extend(
+        ["--camera-renderer", args.camera_renderer, "--camera-scale", str(args.camera_scale)]
+    )
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as server:
         try:
             line = server.stdout.readline()
@@ -82,7 +87,13 @@ def main():
                 results = [trial.result() for trial in trials]
         finally:
             server.send_signal(signal.SIGINT)
-    report = {"seconds": args.seconds, "poll_hz": args.poll_hz, "clients": results}
+    report = {
+        "renderer": args.camera_renderer,
+        "scale": args.camera_scale,
+        "seconds": args.seconds,
+        "poll_hz": args.poll_hz,
+        "clients": results,
+    }
     text = json.dumps(report, indent=2)
     print(text)
     if args.out:
