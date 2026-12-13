@@ -31,7 +31,7 @@ function showcase(red) {
     ],
   });
   return {
-    rules: { length: 9, width: 6, goal_width: 2.04, goal_height: 0.85 },
+    rules: { length: 9, width: 6, goal_width: 2.04, goal_height: 0.85, blue: 1, red: 1 },
     robots: {
       [red ? 'red_1' : 'blue_1']: pose(0.12, 0.16, -1.58),
       [red ? 'blue_1' : 'red_1']: pose(-1.05, 0.06, -0.12),
@@ -98,10 +98,14 @@ export async function field(canvas, { sensor = false, onStats } = {}) {
   let offset = 0,
     zoom = 1,
     drag,
-    last = 0,
+    last,
     scale = 1,
     samples = [];
   let quality = software ? 'lite' : 'auto';
+  function resetTiming() {
+    last = undefined;
+    samples.length = 0;
+  }
   function set(packet, view, selected) {
     if (
       mode !== view ||
@@ -111,28 +115,32 @@ export async function field(canvas, { sensor = false, onStats } = {}) {
       snap = true;
       zoom = 1;
       offset = 0;
+      resetTiming();
     }
     mode = view;
     seat = selected;
     state = view === 'menu' ? displays[Number(!!selected?.startsWith('red'))] : packet;
     const rules = state.rules;
-    const size = [rules.length, rules.width, rules.goal_width, rules.goal_height].join();
+    const capacity = rules.blue + rules.red;
+    const size = [rules.length, rules.width, rules.goal_width, rules.goal_height, capacity].join();
     if (size !== key) {
       if (scene) dispose(scene, ground);
       scene = new T.Scene();
       ground = makeStadium(scene, rules, { turf, football });
-      actors = squad(scene, ground, rig, 22);
+      actors = squad(scene, ground, rig, capacity);
       key = size;
       snap = true;
     }
   }
   function draw(now) {
     if (!sensor) requestAnimationFrame(draw);
-    if (!state || (!sensor && (canvas.hidden || document.hidden))) return;
+    if (!state || (!sensor && (canvas.hidden || document.hidden))) return resetTiming();
     const w = sensor ? state.camera.width : canvas.clientWidth;
     const h = sensor ? state.camera.height : canvas.clientHeight;
-    if (!w || !h) return;
-    const dt = Math.min(0.12, (now - last) / 1000);
+    if (!w || !h) return resetTiming();
+    const interval = last === undefined ? null : now - last;
+    const dt = Math.min(0.12, (interval ?? 0) / 1000);
+    if (interval === null) snap = true;
     last = now;
     const lite = quality === 'lite';
     const ratio = sensor
@@ -213,8 +221,8 @@ export async function field(canvas, { sensor = false, onStats } = {}) {
     renderer.info.reset();
     ground.focus.prepare(renderer, camera, !sensor && !lite && !wide);
     renderer.render(scene, camera);
-    if (sensor || mode === 'menu') return;
-    samples.push(dt * 1000);
+    if (sensor || mode === 'menu' || state.preview || interval === null) return;
+    samples.push(interval);
     if (samples.length >= 60) {
       const fps = Math.round(60000 / samples.reduce((a, b) => a + b));
       const p95 = samples.sort((a, b) => a - b)[56];
@@ -223,7 +231,7 @@ export async function field(canvas, { sensor = false, onStats } = {}) {
         else if (fps >= 58 && p95 < 21) scale = Math.min(1, scale + 0.04);
       }
       onStats?.({ fps, p95, width, height, calls: renderer.info.render.calls });
-      samples = [];
+      samples.length = 0;
     }
   }
   if (sensor)
@@ -251,6 +259,7 @@ export async function field(canvas, { sensor = false, onStats } = {}) {
     zoom = 1;
   });
   canvas.addEventListener('wheel', (e) => magnify(Math.exp(-e.deltaY * 0.0015)), { passive: true });
+  document.addEventListener('visibilitychange', resetTiming);
   requestAnimationFrame(draw);
   return {
     set,
@@ -258,7 +267,7 @@ export async function field(canvas, { sensor = false, onStats } = {}) {
     quality(value) {
       quality = value;
       scale = 1;
-      samples = [];
+      resetTiming();
     },
   };
 }

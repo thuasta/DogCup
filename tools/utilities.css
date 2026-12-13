@@ -1,1 +1,3 @@
+/* From the repository root (Tailwind 3):
+   tailwindcss -i tools/utilities.css --content dogcup/web/index.html -o dogcup/web/utilities.css --minify */
 @tailwind utilities;

@@ -1,5 +1,7 @@
 import { field } from './field.js';
-import { radar, chase } from './radar.js';
+import { controls } from './input.js';
+import { radar } from './radar.js';
+import { roomConnection } from './ws.js';
 
 const $ = (q) => document.querySelector(q),
   all = (q) => [...document.querySelectorAll(q)];
@@ -20,43 +22,32 @@ const fields = ['length', 'width', 'blue', 'red', 'seconds'];
 const inputs = Object.fromEntries(
   [...fields, 'mode', 'fill'].map((name) => [name, form.elements.namedItem(name)]),
 );
-const keys = new Set(),
-  pressed = new Set([
-    'KeyW',
-    'KeyA',
-    'KeyS',
-    'KeyD',
-    'KeyQ',
-    'KeyE',
-    'ArrowLeft',
-    'ArrowRight',
-    'ArrowUp',
-    'ArrowDown',
-    'ShiftLeft',
-    'Space',
-  ]);
-const key = new URLSearchParams(location.hash.slice(1)).get('host');
 let arena,
-  socket,
+  send,
   state,
   view = 'follow',
   selected = '',
   fromMatch = false,
-  chasing = false,
   touch = matchMedia('(pointer: coarse)').matches,
-  stick = [0, 0],
-  stickPointer = null,
   dirty = false,
   preview = null,
   busy = false;
-let pending = [],
-  lastRoster = '',
+let lastRoster = '',
   previewTimer,
   noticeTimer,
   first = true,
   lastEvent = '',
   lastImage = '',
   polling = false;
+const hasSeat = () => panel.hidden && state?.seat && !document.hidden;
+const canDrive = () => hasSeat() && state.phase === 'play';
+const input = controls({
+  hasSeat,
+  enabled: canDrive,
+  onStop() {
+    if (state?.seat) send('stop').catch(report);
+  },
+});
 function icon(el, name) {
   el.style.setProperty('--icon', `url("vendor/lucide/icons/${name}.svg")`);
   if (el.parentElement.title) el.parentElement.setAttribute('aria-label', el.parentElement.title);
@@ -75,38 +66,19 @@ function report(err) {
     error.textContent = err.message;
   }
 }
-function send(op, options = {}) {
-  return new Promise((resolve, reject) => {
-    if (socket?.readyState !== 1) return reject(new Error('连接中断'));
-    socket.send(JSON.stringify({ op, ...options }));
-    pending.push({ resolve, reject, op });
-  });
-}
-async function connect() {
-  socket = new WebSocket(`ws://${location.host}/ws`);
-  socket.onmessage = (e) => {
-    const job = pending.shift(),
-      reply = JSON.parse(e.data);
-    if (reply.error) {
-      job.reject(new Error(reply.error));
-      return;
-    }
-    if (!reply.preview) receive(reply);
-    job.resolve(reply);
-  };
-  socket.onclose = () => {
-    pending.splice(0).forEach((p) => p.reject(new Error('球场已断开')));
-    state = null;
-    $('#signal').textContent = '连接中';
-    $('#signal').classList.remove('online');
-    first = true;
-    resetInput();
-    button.disabled = true;
-    $('#loading').hidden = false;
-    $('#loading').textContent = '连接中断，正在重连';
-    setTimeout(connect, 1300);
-  };
-  socket.onopen = () => send('hello', { key: key || '' }).catch(report);
+function disconnected(reason, retry) {
+  state = null;
+  clearTimeout(previewTimer);
+  serial++;
+  panel.hidden = settings.hidden = true;
+  $('#match').hidden = $('#bar').hidden = $('#hud').hidden = true;
+  $('#signal').textContent = retry ? '连接中' : '已断开';
+  $('#signal').classList.remove('online');
+  first = true;
+  input.reset();
+  button.disabled = true;
+  $('#loading').hidden = false;
+  $('#loading').textContent = retry ? `${reason}，正在重连` : reason;
 }
 function formRules() {
   const rules = { mode: inputs.mode.value };
@@ -220,7 +192,7 @@ function receive(packet) {
   const changed = state && JSON.stringify(packet.rules) !== JSON.stringify(state.rules);
   const lost = state?.seat && !packet.seat;
   if (state?.revision !== packet.revision || state?.lease !== packet.lease) {
-    resetInput();
+    input.reset();
     lastImage = '';
     image.removeAttribute('src');
   }
@@ -245,7 +217,7 @@ function receive(packet) {
   if (event && event !== lastEvent)
     toast(packet.event.kind === 'goal' ? `${packet.event.team === 0 ? '蓝队' : '红队'}进球` : '出界');
   lastEvent = event;
-  if (!packet.ball) chasing = false;
+  if (!packet.ball) input.chasing = false;
   render();
 }
 function render() {
@@ -320,11 +292,11 @@ function render() {
       : '';
   $('#chase').hidden = mode === 'camera';
   $('#chase').disabled = !playing || !state.ball;
-  $('#chase').setAttribute('aria-pressed', String(chasing));
+  $('#chase').setAttribute('aria-pressed', String(input.chasing));
   $('#stop').disabled = !playing;
   $('#order').textContent = !playing
     ? phases[phase]
-    : chasing
+    : input.chasing
       ? '正在追球'
       : state.self?.posture === 'unstable'
         ? '姿态不稳'
@@ -343,7 +315,7 @@ function render() {
   button.disabled = busy || (dirty && !preview) || (!host && !selected && mode !== 'full');
 }
 async function act(fn) {
-  if (busy) return;
+  if (!state || busy) return;
   busy = true;
   error.hidden = true;
   render();
@@ -365,7 +337,7 @@ function collapse() {
   fillForm();
   panel.hidden = true;
   view = state.seat ? 'follow' : 'broadcast';
-  resetInput();
+  input.reset();
   render();
 }
 form.onsubmit = (e) => {
@@ -393,7 +365,7 @@ $('#watch').onclick = () => {
 };
 $('#leave').onclick = () =>
   act(async () => {
-    resetInput();
+    input.reset();
     if (state.seat) await send('leave');
     panel.hidden = false;
     fillForm(true);
@@ -412,7 +384,7 @@ function openSettings() {
   if (!state || busy) return;
   fromMatch = panel.hidden;
   if (fromMatch) {
-    stop();
+    input.stop();
     fillForm();
   }
   previousDraft = { selected, preview, fill: inputs.fill.checked };
@@ -482,105 +454,32 @@ $('#camera').onchange = (e) => {
 $('#near').onclick = () => arena.magnify(1.16);
 $('#far').onclick = () => arena.magnify(1 / 1.16);
 $('#joystick').onclick = () => {
-  stop();
+  input.stop();
   touch = !touch;
   render();
 };
-$('#stop').onclick = stop;
+$('#stop').onclick = input.stop;
 $('#chase').onclick = () => {
-  if (chasing) stop();
+  if (input.chasing) input.stop();
   else {
-    resetInput();
-    chasing = true;
+    input.reset();
+    input.chasing = true;
   }
   render();
 };
 
-function releaseStick() {
-  const pad = $('#stick');
-  if (stickPointer !== null && pad.hasPointerCapture(stickPointer))
-    pad.releasePointerCapture(stickPointer);
-  stickPointer = null;
-  stick = [0, 0];
-  $('#stick span').style.transform = '';
-}
-function resetInput() {
-  chasing = false;
-  keys.clear();
-  releaseStick();
-}
-function stop() {
-  resetInput();
-  if (state?.seat) send('stop').catch(report);
-}
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !settings.hidden) $('#cancel').click();
-  if (e.target.tagName === 'SELECT' && e.code.startsWith('Arrow')) return;
-  if (!panel.hidden || !state?.seat || !pressed.has(e.code)) return;
-  e.preventDefault();
-  if (e.repeat || state.phase !== 'play') return;
-  if (e.code === 'Space') {
-    stop();
-    return;
-  }
-  chasing = false;
-  keys.add(e.code);
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', stop);
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stop();
-});
-function pointer(e) {
-  chasing = false;
-  const box = $('#stick').getBoundingClientRect();
-  const x = e.clientX - box.left - box.width / 2,
-    y = e.clientY - box.top - box.height / 2;
-  const d = Math.max(40, Math.hypot(x, y));
-  stick = [-y / d, -x / d];
-  $('#stick span').style.transform = `translate(${(x / d) * 32}px,${(y / d) * 32}px)`;
-}
-$('#stick').onpointerdown = (e) => {
-  if (stickPointer !== null) return;
-  stickPointer = e.pointerId;
-  e.currentTarget.setPointerCapture(e.pointerId);
-  pointer(e);
-};
-$('#stick').onpointermove = (e) => {
-  if (e.pointerId === stickPointer && e.currentTarget.hasPointerCapture(e.pointerId)) pointer(e);
-};
-$('#stick').onlostpointercapture = (e) => {
-  if (e.pointerId === stickPointer) releaseStick();
-};
-all('[data-key]').forEach((b) => {
-  b.onpointerdown = (e) => {
-    chasing = false;
-    b.setPointerCapture(e.pointerId);
-    keys.add(b.dataset.key);
-  };
-  b.onlostpointercapture = () => keys.delete(b.dataset.key);
-});
-function velocity() {
-  if (chasing && state.ball) return chase(state);
-  const held = (...codes) => Number(codes.some((code) => keys.has(code)));
-  const clamp = (x) => Math.max(-1, Math.min(1, x));
-  const x = clamp(held('KeyW', 'ArrowUp') - held('KeyS', 'ArrowDown') + stick[0]);
-  const y = clamp(held('KeyA') - held('KeyD') + stick[1]);
-  return [
-    x * (x > 0 ? (held('ShiftLeft') ? 1.85 : 1.18) : 0.8),
-    y * 0.78,
-    held('KeyQ', 'ArrowLeft') - held('KeyE', 'ArrowRight'),
-  ];
-}
 async function poll() {
   if (!state || polling || busy) return;
   polling = true;
   try {
-    const moving = panel.hidden && state.phase === 'play' && state.seat && !document.hidden;
+    const moving = canDrive();
     await send(moving ? 'move' : 'observe', {
       revision: state.revision,
       lease: state.lease,
-      v: moving ? velocity() : undefined,
+      v: moving ? input.velocity(state) : undefined,
     });
   } catch (err) {
     if (state) await send('observe').catch(report);
@@ -595,7 +494,7 @@ try {
         `${fps} FPS · P95 ${p95.toFixed(1)} ms · ${width}×${height} · ${calls} calls`;
     },
   });
-  connect();
+  send = roomConnection({ receive, disconnected, report });
   setInterval(poll, 33);
 } catch (err) {
   $('#loading').textContent = `球场加载失败：${err.message}`;

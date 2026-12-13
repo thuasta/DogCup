@@ -32,7 +32,9 @@ async function hostURL() {
   throw new Error('server failed to start');
 }
 async function shot(page, name) {
-  await page.waitForTimeout(360);
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
   await page.screenshot({ path: `${output}/${name}.png` });
   const stats = await page.evaluate(async () => {
     const from = document.querySelector('#feed').hidden
@@ -77,6 +79,7 @@ async function pageFor(url, width, height, mobile = false) {
     if (!r.ok()) errors.push(r.url());
   });
   page.on('websocket', (ws) => {
+    page.socket = ws;
     ws.on('framesent', ({ payload }) => {
       const command = JSON.parse(payload);
       if (command.op === 'move') page.velocity = command.v;
@@ -92,6 +95,104 @@ async function pageFor(url, width, height, mobile = false) {
   await page.goto(url);
   await page.waitForSelector('.primary:enabled');
   return page;
+}
+async function advance(page, ticks) {
+  const end = page.latest.tick + ticks;
+  await page.socket.waitForEvent('framereceived', ({ payload }) => JSON.parse(payload).tick >= end);
+}
+async function checkRenderer(url, packet) {
+  const page = await browser.newPage();
+  await page.route('**/renderer-test', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<canvas style="width:160px;height:90px"></canvas>',
+    }),
+  );
+  await page.goto(new URL('/renderer-test', url).href);
+  const result = await page.evaluate(async (state) => {
+    const { field } = await import('./field.js');
+    const { WebGLRenderTarget } = await import('./vendor/three/build/three.module.js');
+    const canvas = document.querySelector('canvas');
+    const stats = [];
+    let draw;
+    window.requestAnimationFrame = (callback) => (draw = callback);
+    const arena = await field(canvas, { onStats: ({ fps, p95 }) => stats.push([fps, p95]) });
+    arena.quality('high');
+    arena.set(state, 'follow', 'blue_1');
+    draw(1000);
+    let releases = 0;
+    const dispose = WebGLRenderTarget.prototype.dispose;
+    WebGLRenderTarget.prototype.dispose = function () {
+      if (this.depthTexture) releases++;
+      dispose.call(this);
+    };
+    for (const mode of ['top', 'follow', 'broadcast', 'follow']) {
+      arena.set(state, mode, 'blue_1');
+      draw(2000);
+    }
+    const switches = releases;
+    for (const quality of ['lite', 'high']) {
+      arena.quality(quality);
+      for (let i = 0; i <= 60; i++) draw(5000 + i * 20);
+    }
+    return { switches, stats, error: canvas.getContext('webgl2').getError() };
+  }, packet);
+  await page.close();
+  assert.deepEqual(result, {
+    switches: 0,
+    stats: [
+      [50, 20],
+      [50, 20],
+    ],
+    error: 0,
+  });
+}
+async function checkHandshake(url) {
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  // Stall the first handshake, then use the real browser socket for retries.
+  await page.addInitScript(() => {
+    const Socket = window.WebSocket;
+    window.WebSocket = class {
+      constructor() {
+        window.WebSocket = Socket;
+      }
+      close() {
+        window.handshakeClosed = true;
+      }
+    };
+  });
+  await page.goto(url.split('#')[0]);
+  await page.waitForFunction(
+    () => window.handshakeClosed && document.querySelector('#loading').textContent.includes('超时'),
+  );
+  await page.waitForSelector('#lobby .primary:enabled');
+  await page.close();
+}
+async function checkReconnect(url) {
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  let drop = false;
+  let connections = 0;
+  await page.routeWebSocket('**/ws', (client) => {
+    const server = client.connectToServer();
+    const id = ++connections;
+    server.onMessage((message) => {
+      if (id !== 1 || !drop) client.send(message);
+    });
+  });
+  await page.goto(url.split('#')[0]);
+  await page.waitForSelector('.primary:enabled');
+  await play(page);
+  await page.keyboard.down('w');
+  drop = true;
+  await page.click('#stop');
+  await page.waitForFunction(() => document.querySelector('#loading').textContent.includes('超时'));
+  await page.waitForSelector('#lobby .primary:enabled');
+  assert.equal(connections, 2);
+  assert.equal(await page.locator('[data-kind="我"]').count(), 0);
+  await page.keyboard.up('w');
+  await page.close();
 }
 async function play(page) {
   await page.click('.primary:enabled');
@@ -122,6 +223,7 @@ async function main() {
   assert.equal(await p.evaluate(() => window.copied), url.split('#')[0]);
   await p.waitForSelector('#notice[hidden]', { state: 'attached' });
   await shot(p, 'setup');
+  await checkRenderer(url, p.latest);
   await p.click('#configure');
   await p.waitForSelector('#done:enabled');
   await shot(p, 'settings');
@@ -132,11 +234,11 @@ async function main() {
   assert.equal(await p.getAttribute('#chase', 'aria-pressed'), 'true');
   await p.click('#stop');
   await p.keyboard.down('w');
-  await p.waitForTimeout(1100);
+  await advance(p, 55);
   const after = await shot(p, 'drive');
   await p.keyboard.press('Space');
   await p.keyboard.down('w'); // auto-repeat after emergency stop
-  await p.waitForTimeout(800);
+  await advance(p, 40);
   await p.keyboard.up('w');
   evidence.travel = p.latest.self.position_m[0];
   evidence.afterStopSpeed = Math.hypot(...p.latest.self.velocity_mps);
@@ -146,7 +248,10 @@ async function main() {
   await p.click('#pause');
   await p.waitForFunction(() => document.querySelector('#phase').textContent === '已暂停');
   const t = p.latest.tick;
-  await p.waitForTimeout(300);
+  await p.focus('#pause');
+  await p.keyboard.press('Space');
+  for (let i = 0; i < 5; i++) await p.socket.waitForEvent('framereceived');
+  assert.equal(p.latest.phase, 'paused');
   assert.equal(p.latest.tick, t);
   await p.click('#pause');
   await p.click('#kickoff');
@@ -158,6 +263,8 @@ async function main() {
   await shot(p, 'broadcast');
   await p.selectOption('#camera', 'top');
   await shot(p, 'top');
+  await p.selectOption('#camera', 'follow');
+  await shot(p, 'follow-again');
   await p.click('#edit');
   const revision = p.latest.revision;
   await p.check('[value=lite]');
@@ -169,6 +276,8 @@ async function main() {
   await p.click('#leave');
   await p.waitForSelector('#lobby');
   assert.equal(p.latest.seat, null);
+  await checkHandshake(url);
+  await checkReconnect(url);
   await p.click('#watch');
   await play(p);
   assert.equal(p.latest.seat, null);
@@ -229,13 +338,13 @@ async function main() {
   const box = await phone.locator('#stick').boundingBox();
   await phone.mouse.move(box.x + 56, box.y + 12);
   await phone.mouse.down();
-  await phone.waitForTimeout(900);
+  await advance(phone, 45);
   assert(phone.velocity[0] > 1);
   evidence.mobileTravel = phone.latest.self.position_m[0];
   assert(evidence.mobileTravel > 0.05);
   await phone.keyboard.press('Space');
   await phone.mouse.move(box.x + 57, box.y + 12);
-  await phone.waitForTimeout(200);
+  await advance(phone, 10);
   assert.deepEqual(phone.velocity, [0, 0, 0]);
   await phone.mouse.up();
   await phone.click('#edit');
